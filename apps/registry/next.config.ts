@@ -30,6 +30,24 @@ const nextConfig: NextConfig = {
     // could not read its own migration list and /api/health reported schema
     // 'unknown' — the one thing that route exists to get right.
     '/api/health': ['./node_modules/@h-hallows/core/migrations/**/*.sql'],
+    /*
+     * SUPABASE RUNS ITS OWN CERTIFICATE AUTHORITY, AND NODE HAS NEVER HEARD OF IT.
+     *
+     * The pooler presents `*.pooler.supabase.com` signed by `Supabase Intermediate 2021
+     * CA`, signed by a self-signed `Supabase Root 2021 CA`. `pg` verifies against Node's
+     * built-in roots and nothing else, so every query from a deployment failed with
+     * SELF_SIGNED_CERT_IN_CHAIN — and failed invisibly: the pool is created lazily, so
+     * /api/health reported `database: "ok"` and then `schema: "absent"` against a
+     * database with forty tables in it.
+     *
+     * The certificate is a public trust anchor, not a secret. It ships with the bundle
+     * and `NODE_EXTRA_CA_CERTS` points Node at it, which keeps verification ON — the
+     * alternative going around is `sslmode=no-verify`, and a registry holding household
+     * health records is the wrong place to stop checking who you are talking to.
+     *
+     * `/**` and not one route: every surface here reads the database.
+     */
+    '/**': ['./supabase-root-ca.crt'],
   },
   // The data here is health-adjacent information about private individuals.
   // No public surface in V1 (§ 9), so nothing is indexable and nothing is cached.
