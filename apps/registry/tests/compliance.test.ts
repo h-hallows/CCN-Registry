@@ -447,3 +447,98 @@ describe('the rule the state follows', () => {
       .toBe('overdue');
   });
 });
+
+/**
+ * The VALIDATE CONSTRAINT queue on the operator's screen. Core migration 0037.
+ *
+ * Five CHECK constraints are NOT VALID, each on purpose. Core 0004 wrote the intention
+ * down — "run VALIDATE CONSTRAINT once the operator has worked through the existing
+ * nurses" — and no migration ever has, because nothing said what was left.
+ */
+describe('records that predate a rule', () => {
+  const page = readFileSync(
+    join(process.cwd(), 'app/(app)/compliance/page.tsx'), 'utf8');
+
+  it('reports nothing on a clean database, and renders no panel for it', async () => {
+    /*
+     * BOTH HALVES. An empty queue is the normal state, and a compliance screen that
+     * always carries an empty panel teaches an operator to scroll past the place a real
+     * entry will appear — which is the same failure as the badge that said "All five on
+     * the record" over an empty field.
+     */
+    const c = await getCompliance(TEST_CTX);
+    expect(c.unvalidated, 'the seed violates a NOT VALID constraint').toEqual([]);
+
+    const section = page.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(section, 'the panel renders unconditionally')
+      .toMatch(/c\.unvalidated\.length > 0 \?/);
+  });
+
+  it('reports a constraint once rows are blocking it', async () => {
+    /*
+     * Driven with a real violation: a disclosure with no `for_provider_id`, which is
+     * the shape of a row that predates core 0027 and exactly what that constraint was
+     * added NOT VALID for. Producing one means standing down the controls that now
+     * prevent it, and they go back in `finally`.
+     */
+    const [h] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, dm_relationship, cr_area)
+       VALUES ('Queue fixture', 'Fixture DM', 'Son', 'Brentwood') RETURNING id`);
+    const [k] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, care, urgency, status)
+       VALUES ($1, 'companion', 'routine', 'matching') RETURNING id`, [h!.id]);
+    const [tl] = await db.query<{ id: string }>(
+      `INSERT INTO timeline_entries (case_id, type, author, body)
+       VALUES ($1, 'disclosure', 'operator', 'fixture') RETURNING id`, [k!.id]);
+
+    try {
+      await db.exec(`
+        ALTER TABLE disclosures DISABLE TRIGGER trg_derive_nurse_disclosure;
+        ALTER TABLE disclosures DROP CONSTRAINT disclosures_name_their_provider;
+      `);
+      await db.query(
+        `INSERT INTO disclosures
+           (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on)
+         VALUES ($1, $2, 'Fixture DM', 'operator', 'phone',
+                 (now() AT TIME ZONE 'America/Los_Angeles')::date + 3)`,
+        [k!.id, tl!.id]);
+    } finally {
+      await db.exec(`
+        ALTER TABLE disclosures
+          ADD CONSTRAINT disclosures_name_their_provider
+            CHECK (for_provider_id IS NOT NULL) NOT VALID;
+        ALTER TABLE disclosures ENABLE TRIGGER trg_derive_nurse_disclosure;
+      `);
+    }
+
+    /*
+     * READ AFTER THE CONSTRAINT IS BACK. The first version asserted inside the `try`,
+     * where the constraint was still dropped — so the view listed nothing, correctly,
+     * and the test failed saying the queue had not noticed a row. It had nothing to
+     * notice: a dropped constraint is not an unvalidated one.
+     */
+    const c = await getCompliance(TEST_CTX);
+    const row = c.unvalidated.find(
+      (u) => u.constraintName === 'disclosures_name_their_provider');
+    expect(row, 'the queue did not report a row blocking a validate').toBeTruthy();
+    expect(row!.tableName).toBe('disclosures');
+    expect(row!.violatingRows).toBe(1);
+    expect(row!.definition).toContain('NOT VALID');
+  });
+
+  it('offers no action on it, because the fix is not a form', () => {
+    /*
+     * The § 1812.528 case decides this for all of them: the fix for
+     * `nurse_license_inspected` is physically inspecting a licence and recording the
+     * date. A button here would be the record claiming an inspection that did not
+     * happen — the same false entry § 1812.529 prohibits, in a different column.
+     */
+    const start = page.indexOf('Records that predate a rule');
+    expect(start, 'the section is gone; update this test with it').toBeGreaterThan(-1);
+    const section = page.slice(start, page.indexOf('</Section>', start))
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+    for (const control of ['ActionForm', '<button', '<input', '<textarea']) {
+      expect(section, `the queue offers a ${control}`).not.toContain(control);
+    }
+  });
+});

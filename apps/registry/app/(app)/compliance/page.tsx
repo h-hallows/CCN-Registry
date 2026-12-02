@@ -419,6 +419,57 @@ export default async function CompliancePage() {
           </div>
         </div>
       </Section>
+
+      {/*
+        * THE PROMISES THE DATABASE IS STILL DEFERRING.
+        *
+        * Five CHECK constraints are NOT VALID, each on purpose: the rows already in the
+        * table are the drift, and the constraint is about what may be written from here
+        * on. Core migration 0004 wrote the intention down — "run VALIDATE CONSTRAINT
+        * once the operator has worked through the existing nurses" — and no migration
+        * ever has, because nothing said what was left. This is what was left.
+        *
+        * Rendered only when there is something in it. A compliance screen that always
+        * carries an empty panel teaches an operator to scroll past the place a real
+        * entry will appear. And only the constraints with rows above zero: one that
+        * could be validated today is not work.
+        *
+        * No action offered. The fix for `nurse_license_inspected` is physically
+        * inspecting a licence and recording the date — filling the field in from here
+        * would be the § 1812.528 record claiming an inspection that did not happen.
+        */}
+      {c.unvalidated.length > 0 ? (
+        <Section
+          title="Records that predate a rule"
+          blurb="Each of these is a check the database applies to every new row and has never
+            applied to the rows that were already there. The count is how many of those
+            rows are still waiting. There is nothing to click: the work is the record
+            itself, and filling a field in from this screen would be the false entry the
+            rule exists to prevent."
+        >
+          <div className="divide-y hair-soft">
+            {c.unvalidated.map((u) => (
+              <div key={u.constraintName} className="px-4 py-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm">
+                    <strong>{u.tableName}</strong>
+                    <span className="ml-2 text-xs" style={{ color: 'var(--ink-faint)' }}>
+                      {u.constraintName}
+                    </span>
+                  </p>
+                  <span className="nums text-xs" style={{ color: 'var(--color-soon)' }}>
+                    {u.violatingRows} {u.violatingRows === 1 ? 'row' : 'rows'}
+                  </span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-[0.6875rem] leading-relaxed"
+                  style={{ color: 'var(--ink-faint)', fontFamily: 'var(--font-mono)' }}>
+                  {u.definition}
+                </p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
     </>
   );
 }

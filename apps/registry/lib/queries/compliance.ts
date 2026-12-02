@@ -104,12 +104,30 @@ export interface RosterStanding {
   byType: { type: string; total: number; eligible: number }[];
 }
 
+/**
+ * A constraint the database will not validate until somebody works through the rows
+ * that predate it. Core migration 0037.
+ *
+ * Five CHECK constraints are NOT VALID on purpose — the rows already in the table are
+ * the drift, and the constraint is about what may be written from here on. 0004 said
+ * "run VALIDATE CONSTRAINT once the operator has worked through the existing nurses",
+ * and nobody ever has, because nobody could see what was left. This is what was left.
+ */
+export interface UnvalidatedConstraintRow {
+  tableName: string;
+  constraintName: string;
+  definition: string;
+  violatingRows: number;
+}
+
 export interface Compliance {
   credentialQueue: CredentialQueueRow[];
   reverifyQueue: ReverifyRow[];
   disclosureLog: DisclosureLogRow[];
   paperworkGaps: PaperworkGapRow[];
   rosterStanding: RosterStanding;
+  /** Only the ones with rows still blocking them. A validated constraint is not work. */
+  unvalidated: UnvalidatedConstraintRow[];
 }
 
 export async function getCompliance(ctx: AuditContext, today = new Date()): Promise<Compliance> {
@@ -222,9 +240,30 @@ export async function getCompliance(ctx: AuditContext, today = new Date()): Prom
     byTypeMap.set(s.provider.type, e);
   }
 
+  /*
+   * The rows that stop a NOT VALID constraint being validated. Only the ones above
+   * zero: a constraint that could be validated now is not work, and a queue with
+   * nothing to do in it is a screen an operator learns to ignore.
+   */
+  const unvalidatedRows = await query<{
+    table_name: string; constraint_name: string; definition: string;
+    violating_rows: string;
+  }>(
+    `SELECT table_name, constraint_name, definition, violating_rows::text AS violating_rows
+       FROM v_unvalidated_constraint_violations
+      WHERE violating_rows > 0
+      ORDER BY violating_rows DESC, table_name, constraint_name`,
+  );
+
   await auditRead(ctx, 'compliance');
 
   return {
+    unvalidated: unvalidatedRows.map((r) => ({
+      tableName: r.table_name,
+      constraintName: r.constraint_name,
+      definition: r.definition,
+      violatingRows: Number(r.violating_rows),
+    })),
     credentialQueue,
     reverifyQueue,
     disclosureLog,
