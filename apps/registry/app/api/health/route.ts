@@ -33,13 +33,22 @@ interface Health {
 
 /**
  * The migration filenames this build expects, or null when they cannot be read.
- * They are loaded through a readdir rather than an import, so a bundler that traces
- * imports will omit them unless next.config.ts says otherwise.
+ *
+ * `MIGRATION_NAMES` (core 0.2.1) and not `migrationFiles()`. That function reads
+ * `migrations/` with readdir, and a bundler traces imports rather than readdir calls —
+ * so in a deployed build the directory was simply absent, the list came back empty, and
+ * this route answered `schema: "unknown"` and `ok: false` against a database with every
+ * migration applied. Reporting a healthy deployment as unhealthy is the one thing this
+ * route exists not to do, and two rounds of `outputFileTracingIncludes` globs did not
+ * fix it. An imported array cannot be dropped, and a test in core fails if it drifts
+ * from the directory.
+ *
+ * Still defensive. Nothing in this route may throw.
  */
 async function expectedMigrations(): Promise<string[] | null> {
   try {
-    const { migrationFiles } = await import('@h-hallows/core/db');
-    return migrationFiles().map((m) => m.name);
+    const { MIGRATION_NAMES } = await import('@h-hallows/core/db');
+    return MIGRATION_NAMES.length > 0 ? [...MIGRATION_NAMES] : null;
   } catch {
     return null;
   }

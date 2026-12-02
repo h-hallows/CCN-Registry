@@ -25,22 +25,21 @@ const nextConfig: NextConfig = {
    * health route throws before it can report anything.
    */
   outputFileTracingIncludes: {
-    // core is a git dependency now, not a workspace package. The old
-    // ../../packages/core path has not existed since the split, so a deployed build
-    // could not read its own migration list and /api/health reported schema
-    // 'unknown' — the one thing that route exists to get right.
     /*
-     * Both paths, for the reason the certificate below needs both: this app is built
-     * from the repository root, so `./node_modules` is not where the Next app directory
-     * says it is. With only the first path the route could read `_migrations` from the
-     * database and not the files to compare it against, and reported `schema:
-     * "unknown"` — "connected, but this build cannot read its own migration list" —
-     * which is the one thing this route exists to get right.
+     * THE MIGRATION SQL IS NO LONGER TRACED, AND DOES NOT NEED TO BE.
+     *
+     * Two attempts lived here: first `../../packages/core/migrations`, a path that has
+     * not existed since the repository split, and then both `./node_modules` and
+     * `../../node_modules` spellings, because this app is built from the repository root
+     * and neither was obviously the right one. Neither worked, and the symptom was
+     * /api/health answering `schema: "unknown"` — "connected, but this build cannot read
+     * its own migration list" — against a database with every migration applied.
+     *
+     * The route now imports `MIGRATION_NAMES` from core (0.2.1) instead of reading the
+     * directory, so there is nothing for a glob to miss. The lesson is the one the
+     * comment below records about the certificate: a build that reads a file at runtime
+     * is a build whose file list is a guess, and a bundler traces imports.
      */
-    '/api/health': [
-      './node_modules/@h-hallows/core/migrations/**/*.sql',
-      '../../node_modules/@h-hallows/core/migrations/**/*.sql',
-    ],
     /*
      * SUPABASE RUNS ITS OWN CERTIFICATE AUTHORITY, AND NODE HAS NEVER HEARD OF IT.
      *
