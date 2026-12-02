@@ -614,14 +614,33 @@ describe('the re-verification queue', () => {
      * them would either refuse referrals over a stale check or let a stale check pass
      * as current.
      */
+    /*
+     * A DELTA, not an absolute. The first version asserted the credential was absent
+     * from `credentialQueue`, and it failed intermittently: `verifiedDaysAgo` picks the
+     * first eligible required credential by id, and another suite in this process
+     * expires credentials of its own — so whenever the two chose the same row, this test
+     * found it in the eligibility queue for a reason that had nothing to do with its
+     * verification date.
+     *
+     * The claim is that AGEING A VERIFICATION does not move a credential into the
+     * eligibility queue. A credential already there for an expiry is not a
+     * counter-example, and an intermittently failing test teaches you to re-run rather
+     * than to read.
+     */
+    const inEligibilityQueue = async (credentialId: string): Promise<boolean> => {
+      const c = await getCompliance(TEST_CTX);
+      return c.credentialQueue.some((q) => q.credentialId === credentialId);
+    };
+
     const { id, was } = await verifiedDaysAgo(400);
     try {
+      const before = await inEligibilityQueue(id);
       const c = await getCompliance(TEST_CTX);
       expect(c.reverifyQueue.map((r) => r.credentialId)).toContain(id);
       expect(
-        c.credentialQueue.map((q) => q.credentialId),
-        'a stale verification was reported as a credential problem',
-      ).not.toContain(id);
+        await inEligibilityQueue(id),
+        'ageing a verification moved the credential into the eligibility queue',
+      ).toBe(before);
     } finally {
       await db.query(`UPDATE credentials SET verified_on = $2::date WHERE id = $1`,
         [id, was]);

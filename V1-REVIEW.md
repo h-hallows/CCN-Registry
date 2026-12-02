@@ -282,16 +282,55 @@ off for that connection.
 
 | | |
 |---|---|
-| CCN-core | 34 migrations, 516 tests |
-| CCN-external | 745 tests, 40 routes |
-| CCN-Registry | 460 tests, 19 routes |
+| CCN-core | 39 migrations, 586 tests |
+| CCN-external | 763 tests, 40 routes |
+| CCN-Registry | 479 tests, 19 routes |
 | CI | every suite runs twice — in-memory PGlite and a real Postgres 16 |
-| Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true` |
+| Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true`, 39 migrations live |
 
 CI previously ran only against PGlite, a WASM build that has already differed in ways
 that mattered: a nested transaction that works pooled deadlocks single-connection, and a
 TRUNCATE lock-ordering bug appeared only there. The layer carrying the legal position
 was never exercised on the engine it ships on. It is now.
+
+### 4.3 The trap that has now been hit nine times
+
+A test that reads source code finds the comment explaining the rule and reads it as the
+rule being broken. Nine occurrences, the last four of them in this pass:
+
+- `CORE tests/sectionLayout.test.ts` matched its own explanatory comment.
+- `CORE tests/rls.test.ts`, scanning for a bare `SET request.jwt.claims`, would have
+  matched the note above `UNSAFE_claimsSettingPersistsOnPool`, which quotes the thing it
+  forbids.
+- `EXT tests/marketing.test.ts` asserted `/portal-file/:path*` appears in the header
+  matcher, and passed on the comment that names it as the thing that had been missing —
+  after the route itself was deleted.
+- `REG tests/statutoryFacts.test.ts`, checking that no date field is pre-filled, would
+  have matched the note explaining which fields must not be.
+
+**Strip comments before scanning. Every time.** `.replace(/\/\*[\s\S]*?\*\//g, '')`
+and the `//` and `{/* */}` forms beside it. Four of the nine were caught by sabotage
+rather than by review, which is the argument for sabotage in one line.
+
+### 4.4 What a sabotage staying green actually means
+
+Fifty-odd sabotages across this pass. The ones that stayed green were more useful than
+the ones that went red, and they fell into three kinds:
+
+1. **The test was wrong.** A seed assertion satisfied by the test file's own fixtures; a
+   leak assertion that read a claim through the same call that overwrites it; a
+   verbatim-text comparison against a copy in the same repository.
+2. **The control was redundant.** `rate_hourly IS NULL OR` in a CHECK, where Postgres
+   already passes a NULL. `authored_by_role = 'provider'` beside
+   `authored_by_id = current_provider()`, where the id namespaces cannot collide today.
+   Both are kept as documentation, and both now say in the code that they are.
+3. **The sabotage was wrong.** A mutation that broke the SQL into a runtime error, so the
+   test passed on an error rather than on the guard. A file whose write had not landed
+   before the test read it, on a synced folder — a FALSE GREEN, which is the dangerous
+   direction, and the harness now reads the file back before running.
+
+A sabotage that stays green is a question, not a verdict. Three of those three answers
+are different work.
 
 ---
 
