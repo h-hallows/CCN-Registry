@@ -203,16 +203,58 @@ Two things let the original survive review, and both recurred:
 The practical consequence: **negative assertions must be proved to fail.** Several tests
 in this pass now construct the bug and check the gate catches it.
 
+### 4.1 The third variant, found 2026-12-02
+
+Block A of the December remediation found the same pattern again, in its purest form so
+far: **a control that is present, correct, tested, green, and never reached.**
+
+`disclosures.nurse_disclosure_required` was added by migration 0004 as
+`NOT NULL DEFAULT false`. `assert_nurse_disclosure` (0013) refuses a case reaching
+`active` while any disclosure on it is required-and-undelivered — § 1812.533(b)(4), the
+one disclosure that must precede care. That trigger was correct, had a test, and had
+never once fired, because nothing in the system had ever set the column. 0018 turned the
+guard into an allow-list of six delivery fields, so INSERT was the only chance, and the
+single `INSERT INTO disclosures` in the product names six columns, none of them this one.
+
+The test could not have caught it. It wrapped its only assertion in
+`if (live.nurse_disclosure_required)` — false for every row in the database — and
+swallowed the rest in two `.catch(() => undefined)` calls. That is variant 1 above
+("a test asserted the bug") with the bug being the absence of an input.
+
+Three more in the same block had the same shape. I12's wording is "no override exists,
+for any role", and `published_shortlist_items` carried no trigger at all:
+`providers.status = 'do_not_refer'` was read by **no SQL anywhere in the schema**, and
+`households.blocked_provider_ids` only in TypeScript. `referrals.disclosure_id` is
+`NOT NULL REFERENCES disclosures(id)` and proved that *a* disclosure existed, not that it
+was this case's — variant 2, a foreign key looking like a control. And every Chapter 7
+gate keyed on the care type while Chapter 7 attaches to the nurse, so an RN referred for
+overnight newborn care was outside three statutory obligations at once.
+
+The practice that catches this class, added to the two above: **break the production code
+in a named way and watch the test go red, and read the message it fails with.** Fifty-odd
+sabotages across Block A. Four stayed green on the first attempt, and each one was a real
+gap in the test rather than a redundant control:
+
+- a `/\.focus\(\)/` source scan matched text that `if (false && …)` had disabled;
+- a seed assertion was being satisfied by the test file's own fixtures rather than by the
+  seed;
+- the § 1812.524 check duplicated in the app had no test on its *wording*, so deleting it
+  left the suite green and the operator reading a raw plpgsql exception;
+- and one that *should* be green: with the null case stated explicitly, `IS DISTINCT FROM`
+  no longer carries any weight, so weakening it changes nothing. A sabotage that stays
+  green is a question, not a verdict.
+
 ---
 
 ## 5. Numbers
 
 | | |
 |---|---|
-| CCN-core | 18 migrations, 279 tests |
-| CCN-external | 240 tests, 36 routes |
-| CCN-Registry | 115 tests, 19 routes |
-| CI | every suite now runs twice — in-memory PGlite and a real Postgres 16 |
+| CCN-core | 31 migrations, 486 tests |
+| CCN-external | 739 tests, 40 routes |
+| CCN-Registry | 460 tests, 19 routes |
+| CI | every suite runs twice — in-memory PGlite and a real Postgres 16 |
+| Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true` |
 
 CI previously ran only against PGlite, a WASM build that has already differed in ways
 that mattered: a nested transaction that works pooled deadlocks single-connection, and a
@@ -226,7 +268,13 @@ was never exercised on the engine it ships on. It is now.
 1. Counsel: approve the two draft texts and supply the complaint contacts. **Blocks all
    referrals.**
 2. Counsel: the trading name. Blocks all marketing.
-3. Set the three Vercel variables and redeploy.
+3. ~~Set the three Vercel variables and redeploy.~~ Done. Supabase provisioned
+   through Vercel and connected to both projects, `OPERATOR_EMAILS` set, thirty-one
+   migrations applied, both sign-in links tested end to end. Two things worth keeping:
+   a Vercel deployment snapshots its environment at build time, so adding a variable
+   needs a redeploy; and Supabase's pooler presents a certificate from its own
+   self-signed root, which Node has never heard of — the root CA ships in the bundle
+   with `NODE_EXTRA_CA_CERTS` pointed at it, rather than turning verification off.
 4. ~~Add `role` and `disabled_at` to the console's `getOperator()`.~~ Done.
 5. ~~Point Vercel's Root Directory at `apps/registry`, then merge
    `restructure/workspaces` to `main`.~~ Merged. `vercel.json` at the repository root

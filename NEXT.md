@@ -39,7 +39,7 @@ their feedback lands on the case.
 | Trust account structure | All payment code | Counsel |
 | Nine-factor audit | The console's scheduling and coverage surface only | Counsel + operator |
 | A business telephone number or street address | Every public page — § 1812.533(b)(2) | Operator |
-| A Postgres | Both deployments. The console still reports `not_configured`. | Operator |
+| ~~A Postgres~~ | **Done.** Supabase, provisioned through Vercel and connected to both projects. Thirty-one migrations applied; both deployments answer `database: "ok"`. | — |
 | A mail provider — `RESEND_API_KEY` and `MAIL_FROM` | **Signing in to either application.** `MAIL_FROM` needs a verified domain, so this waits on the trading name too. | Operator, after counsel |
 | One week of tallies | Nothing technical — it decides what gets funded next | Operator |
 
@@ -59,70 +59,45 @@ that the write surface is now reachable to verification — is true of a browser
 untrue of the suite, which is the same shape of gap the change set out to close.
 
 Deliberately not done on launch day: it means a new devDependency and a `vitest.config.ts`
-change in the repository whose CI had never once run until this morning, for a test-only
-gain, while the thing actually blocking V1 is a Postgres. The low-risk shape when it is
-done: per-file environment (`// @vitest-environment happy-dom` in the one new test, or
-`environmentMatchGlobs`) rather than switching the whole suite off `node`, so the other
-456 tests keep the environment they pass under.
+change in the repository whose CI had never once run until that morning, for a test-only
+gain, while what was actually blocking V1 was a Postgres. That blocker is gone, so this
+one has lost its excuse. The low-risk shape when it is done: per-file environment
+(`// @vitest-environment happy-dom` in the one new test, or `environmentMatchGlobs`)
+rather than switching the whole suite off `node`, so the other 459 tests keep the
+environment they pass under.
 
 ## Owed to core
 
-Two migrations, both deliberately not taken here because they belong in the database
-rather than in one caller.
+### Done, in core v0.2.0
 
-**Every append-only table can be emptied by TRUNCATE, and no guard sees it.** Seven
-tables carry a `deny_mutation()` trigger: `assignment_log`, `audit_log`,
-`credential_events`, `metric_events`, `rate_ranges`, `referrals`, `timeline_entries`.
-Every one of them is declared `BEFORE DELETE OR UPDATE ... FOR EACH ROW`. TRUNCATE is
-neither a DELETE nor an UPDATE and does not fire a row-level trigger at all, so it
-removes every row in the table and nothing raises. Verified against the dev database:
-`BEGIN; TRUNCATE audit_log;` reported 928 rows gone, inside a transaction that was then
-rolled back.
+**TRUNCATE.** Migration `0031`. This section's first two items are closed, and the
+TRUNCATE one was wrong about its own scope in the way it warned against.
 
-What makes this worth a migration rather than a note is which tables they are.
-`assignment_log` is the § 1812.529 permanent record — the one the statute requires be
-kept, and the one `/register` exists to evidence. `audit_log` is the answer to "who
-looked at this household" under § 3.8, and `/audit` tells the operator in its own words
-that "nothing here is deleted, and nothing can be — the table refuses UPDATE and DELETE
-outright". That sentence is exactly true and reads as a stronger guarantee than it is: a
-reader takes it to mean the record is permanent, and permanence is the property the
-statute is actually asking for.
+It said seven tables, naming the ones that carry `deny_mutation()`. The number is
+twelve: `disclosures`, `documents`, `referral_feedback` and `advertising_log` use bespoke
+guards, and `fee_schedules` carries `fee_schedule_guard`, which refuses DELETE in its own
+words — "a posted fee schedule is a permanent record and cannot be deleted". That one is
+the § 1812.527 and § 1812.528 record of what this registry published and from when, and
+it had the same hole, missing from the list because the list was built by grepping for a
+function name.
 
-`deny_mutation()` needs no change — it reads only `TG_OP` and `TG_TABLE_NAME`, both of
-which a statement-level trigger has. TRUNCATE triggers cannot be `FOR EACH ROW`, so each
-one is a second trigger beside the existing one:
+The paragraph above anticipated exactly this — "asserting the seven by name would pass
+while leaving the next table open" — and then asserted seven by name. So the test is the
+rule: every table with a row-level BEFORE DELETE trigger must have a statement-level
+TRUNCATE guard, read from the catalogue by trigger timing rather than by function name.
+Proving one guard at a time took more care than expected; four of these tables are
+referenced by a foreign key, so a plain TRUNCATE is refused by Postgres before any
+trigger runs, and with CASCADE whichever guard fires first would have passed the test for
+ten tables that had none. Each case stands down every guard but the one under test.
 
-```sql
-CREATE TRIGGER trg_audit_no_truncate
-  BEFORE TRUNCATE ON audit_log
-  FOR EACH STATEMENT EXECUTE FUNCTION deny_mutation();
--- and the same for assignment_log, credential_events, metric_events,
--- rate_ranges, referrals, timeline_entries.
-```
-
-The test that belongs with it is the one that would have caught this: enumerate every
-table holding a `deny_mutation()` trigger and assert each has BOTH a row-level guard and
-a statement-level TRUNCATE guard, so an eighth append-only table added later cannot ship
-with half of one. Asserting the seven by name would pass while leaving the next table
-open, which is the same shape of mistake as the trigger itself.
-
-Nothing in either application issues a TRUNCATE, so this is not a live breach — it is a
-guarantee the console states in writing and the database does not hold. `db:reset` is the
-one legitimate caller, and it drops the schema rather than truncating.
-
-**A household may not lose its ordering physician under a live private duty nursing
-case.** `assert_physician_for_skilled` fires on a TRANSITION of `cases` — insert, status
-change, care-type change — which is right for the case side: firing on every update would
-permanently lock a legacy skilled case that has no physician, so it could never be edited
-even to add one. The cost is that an UPDATE of `households` is outside its reach, and
-clearing `physician_name` under an already-referred skilled case is a write the database
-accepts. It had never happened because until `statutoryFacts.ts` nothing could write that
-column at all.
-
-`recordHouseholdFacts` refuses it, with a test that proves the database would still allow
-it. That is one caller, and the seed and any hand-run statement are not it. The migration
-is a BEFORE UPDATE guard on `households` raising when `physician_name` goes empty while a
-case on that household is `referred` or `active` and its care type is in `SKILLED`.
+**The physician under a live nursing case.** Closed differently from the shape proposed
+here, because core `0029` changed what the question is. The proposal was a BEFORE UPDATE
+guard on `households` keyed on `SKILLED` — the care type. Chapter 7 attaches to the
+referred provider, so `recordHouseholdFacts` now asks the database's own
+`chapter_7_applies(provider_type, care_type)` over the referrals on each live case, which
+catches the case the care-type version would have missed: an RN in the house on a case
+filed as `companion`. The trigger on `households` is still owed, and should be written
+against that predicate rather than against `SKILLED`.
 
 **`ccn_app` cannot delete a session, and revoking portal access needs to.** The role is
 created `NOLOGIN` by migration 0003 with no DELETE anywhere, which is right for the
