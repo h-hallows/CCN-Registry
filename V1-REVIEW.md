@@ -244,14 +244,45 @@ gap in the test rather than a redundant control:
   no longer carries any weight, so weakening it changes nothing. A sabotage that stays
   green is a question, not a verdict.
 
+### 4.2 The one underneath all of them, found 2026-12-02
+
+Block B set out to invert the connection's default claim, on the premise that
+`is_operator()` being permanently true is what keeps the four-role matrix from binding.
+
+The first test written for it returned a row, and the reason is a level below the claim:
+**the role both applications connect as bypasses row-level security outright.** On the
+embedded PGlite it is `postgres`, `rolsuper = true`. On the deployed Supabase database,
+checked against it, `rolsuper = false` and `rolbypassrls = true`. Either exemption means
+no policy on any table applies — FORCEd or not, claim or no claim.
+
+So `FORCE ROW LEVEL SECURITY` on forty tables, the policy matrix, `is_operator()`,
+`current_household()`, the ninety-odd assertions in `tests/rls.test.ts` — all of it is
+real, correct, and does not constrain the connection the console makes. The only thing
+that makes any of it bite is `SET LOCAL ROLE ccn_app`, which drops to a role with neither
+exemption, and until this week that was the portals and nothing else.
+
+This is the same failure as every entry in § 4 and § 4.1, one layer deeper: a control that
+is present, correct, tested and never reached. The difference is what was missing. There
+was no test asserting that the role the matrix is asserted under is a role the matrix can
+constrain — the one assumption every other test in that file rests on. There are three
+now, and core `INVARIANTS.md` I16 carries the table of what is actually protected.
+
+The fix is infrastructure, not a migration: an application role that does not bypass, its
+GRANTs, and a different `DATABASE_URL`. `ccn_app` cannot be it as it stands — the console
+writes to tables it has no GRANT on, `sessions` among them, and adding `DELETE` to that
+role is forbidden by the invariants file. It needs a third role between the two, verified
+against the live console rather than inferred. Until then the console's authorization is
+`requireOperator()` and the policy matrix behind it is defence in depth that is switched
+off for that connection.
+
 ---
 
 ## 5. Numbers
 
 | | |
 |---|---|
-| CCN-core | 31 migrations, 486 tests |
-| CCN-external | 739 tests, 40 routes |
+| CCN-core | 34 migrations, 516 tests |
+| CCN-external | 745 tests, 40 routes |
 | CCN-Registry | 460 tests, 19 routes |
 | CI | every suite runs twice — in-memory PGlite and a real Postgres 16 |
 | Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true` |

@@ -99,6 +99,27 @@ catches the case the care-type version would have missed: an RN in the house on 
 filed as `companion`. The trigger on `households` is still owed, and should be written
 against that predicate rather than against `SKILLED`.
 
+**An application role that does not bypass row-level security.** The largest item in
+this file, and it was invisible until Block B went looking for something else.
+
+Both applications connect as `postgres`, which on the deployed Supabase database has
+`rolbypassrls = true` — so no policy on any table applies to that connection. The whole
+§ 4 matrix is switched off for the console. Core `INVARIANTS.md` I16 has the detail and
+`tests/rls.test.ts` now asserts the state so it cannot drift quietly.
+
+What this needs, in order: a role that is neither superuser nor BYPASSRLS; the GRANTs the
+console actually uses, which are a superset of `ccn_app`'s and include DELETE on
+`sessions`; `DATABASE_URL` pointed at it; and then the 112 `getDb()` call sites in this
+app wrapped in `withRole(handle, 'operator', operatorClaims(), …)`, which core 0.3.0
+exists to make possible. The ordering matters: pointing `DATABASE_URL` at a constrained
+role before the wrappers are in place means the console reads nothing, and after them
+means it reads what the policies allow. Both are verifiable against the live console in
+one sitting, and neither should be guessed at.
+
+`ccn_app` cannot be that role. It has no GRANT on several tables the console writes, and
+the invariants file forbids giving it DELETE — correctly, since it is the role the public
+front door runs as.
+
 **`ccn_app` cannot delete a session, and revoking portal access needs to.** The role is
 created `NOLOGIN` by migration 0003 with no DELETE anywhere, which is right for the
 compliance tables and is stated as a deliberate choice. But the console deletes from
