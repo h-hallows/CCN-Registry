@@ -256,7 +256,8 @@ checked against it, `rolsuper = false` and `rolbypassrls = true`. Either exempti
 no policy on any table applies — FORCEd or not, claim or no claim.
 
 So `FORCE ROW LEVEL SECURITY` on forty tables, the policy matrix, `is_operator()`,
-`current_household()`, the ninety-odd assertions in `tests/rls.test.ts` — all of it is
+`current_household()`, the ninety-odd assertions in `CCN-core: tests/rls.test.ts` —
+all of it is
 real, correct, and does not constrain the connection the console makes. The only thing
 that makes any of it bite is `SET LOCAL ROLE ccn_app`, which drops to a role with neither
 exemption, and until this week that was the portals and nothing else.

@@ -105,7 +105,7 @@ this file, and it was invisible until Block B went looking for something else.
 Both applications connect as `postgres`, which on the deployed Supabase database has
 `rolbypassrls = true` — so no policy on any table applies to that connection. The whole
 § 4 matrix is switched off for the console. Core `INVARIANTS.md` I16 has the detail and
-`tests/rls.test.ts` now asserts the state so it cannot drift quietly.
+`CCN-core: tests/rls.test.ts` now asserts the state so it cannot drift quietly.
 
 What this needs, in order: a role that is neither superuser nor BYPASSRLS; the GRANTs the
 console actually uses, which are a superset of `ccn_app`'s and include DELETE on

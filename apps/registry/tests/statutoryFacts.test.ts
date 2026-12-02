@@ -18,7 +18,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbHandle } from '@h-hallows/core/db';
-import { caseIdWhere, providerIdByName, seededDb, TEST_CTX } from '@h-hallows/core/testing';
+import {
+  caseIdWhere, insertHistoricalFeeSchedule, providerIdByName, seededDb, TEST_CTX,
+} from '@h-hallows/core/testing';
 import { makeReferral, ReferralError, SKILLED_CARE_TYPES } from '@/lib/domain/referral';
 import { assignmentMissing } from '@h-hallows/core/domain';
 import {
@@ -301,12 +303,17 @@ describe('what it says rather than refuses', () => {
      * schedule not in force is one this note correctly ignores. Backdating `posted_at`
      * is the only way to reach the case at all.
      */
-    await db.query(
-      `INSERT INTO fee_schedules (version, max_fee_pct, payment_terms, body,
-                                  posted_at, effective_from)
-       VALUES (99, 15.00, 'Net 15 from the household.', 'Posted for this test.',
-               now() - interval '60 days',
-               (now() AT TIME ZONE 'America/Los_Angeles')::date - 30)`);
+    // Through the helper since core 0035: `posted_at` is derived from now(), so a
+    // schedule already in force can only be built by standing the guard down for one
+    // statement. The embargo CHECK stays in force, so this one still gave its notice.
+    await insertHistoricalFeeSchedule(db, {
+      version: 99,
+      maxFeePct: 15.0,
+      paymentTerms: 'Net 15 from the household.',
+      body: 'Posted for this test.',
+      postedDaysAgo: 60,
+      effectiveInDays: -30,
+    });
     expect(await postedFeeMaximum()).toEqual({ version: 99, maxFeePct: 15 });
 
     const written = await recordCaseTerms(TEST_CTX, caseId, {
