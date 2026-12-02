@@ -20,9 +20,11 @@ import { audit, type AuditContext } from '@/lib/audit';
 import { emit } from '@/lib/metrics';
 import { asISODate, civilLA, eligibility, formatISODate, writtenStatementDueOn } from '@h-hallows/core/domain';
 import {
-  ASSIGNMENT_LOG_INSERT, assignmentBlockedReason, assignmentMissing, feeBasisOf,
+  ASSIGNMENT_LOG_INSERT, assignmentBlockedReason, assignmentMissing, chapter7Applies,
+  feeBasisOf,
 } from '@h-hallows/core/domain';
 import type { AssignmentFacts, CredentialLike } from '@h-hallows/core/domain';
+import type { ProviderType } from '@h-hallows/core/schema';
 
 /**
  * Which care types are private duty nursing under Civil Code § 1812.524. Defined in
@@ -87,8 +89,11 @@ export async function makeReferral(
   const writtenDue = writtenStatementDueOn(today);
 
   return handle.transaction(async (tx) => {
-    const facts = await assertCaseReferable(tx, input.caseId);
-    await assertProviderEligible(tx, input.providerId, now);
+    // Eligibility first, because what the case must supply depends on who is being
+    // referred: core 0029 keys Chapter 7 on the provider's type as well as the care
+    // type, so `assertCaseReferable` needs the answer this call returns.
+    const providerType = await assertProviderEligible(tx, input.providerId, now);
+    const facts = await assertCaseReferable(tx, input.caseId, providerType);
 
     const disclosureTimeline = await insertTimeline(tx, {
       caseId: input.caseId,
@@ -102,11 +107,20 @@ export async function makeReferral(
 
     const [disclosure] = await tx.query<{ id: string }>(
       `INSERT INTO disclosures
-         (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on,
+          for_provider_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id`,
+      /*
+       * `for_provider_id` is not decoration. CORE 0027 derives
+       * nurse_disclosure_required from this provider's type in a BEFORE INSERT
+       * trigger, and 0028 refuses a referral whose disclosure names a different
+       * provider. Omitting it does not produce an unarmed disclosure; it produces a
+       * refused insert, which is the posture we want — the flag was previously
+       * omissible and so was never once set.
+       */
       [input.caseId, disclosureTimeline, input.disclosedTo.trim(), input.disclosedBy,
-        input.method, writtenDue],
+        input.method, writtenDue, input.providerId],
     );
     if (!disclosure) throw new ReferralError('Could not record the disclosure.');
 
@@ -149,14 +163,15 @@ export async function makeReferral(
 
     /**
      * § 1812.529. The log sheet is part of what a referral is, not a form filled in
-     * afterwards: trg_assignment_logged (core migration 0023) checks for it at COMMIT,
+     * afterwards: trg_assignment_logged (core 0023, re-keyed by 0029) checks for it at
+     * COMMIT,
      * so a nursing referral that reached the database without one would roll this whole
      * transaction back. The statement lives in core so the seed and this path produce
      * identical entries, and it derives every field from the rows above rather than
      * taking them as arguments — no caller can log a patient address that is not the
      * one on the household record.
      */
-    if (isSkilled(facts.care)) {
+    if (chapter7Applies(facts.providerType, facts.care)) {
       const basis = feeBasisOf(facts.feePct);
       if (!basis) throw new ReferralError(assignmentBlockedReason(['fee_basis']));
       const [sheet] = await tx.query<{ id: string }>(
@@ -259,7 +274,9 @@ async function linkRequest(
  * screen, from the same list — so the modal does not open on a case that cannot be
  * referred.
  */
-async function assertCaseReferable(tx: Tx, caseId: string): Promise<AssignmentFacts> {
+async function assertCaseReferable(
+  tx: Tx, caseId: string, providerType: ProviderType,
+): Promise<AssignmentFacts> {
   const [row] = await tx.query<{
     status: string; care: string; physician_name: string | null;
     cr_name: string | null; cr_address: string | null;
@@ -274,17 +291,25 @@ async function assertCaseReferable(tx: Tx, caseId: string): Promise<AssignmentFa
   if (!row) throw new ReferralError('Case not found.');
   if (row.status === 'ended') throw new ReferralError('This engagement has ended.');
 
-  // I11. Also enforced by trg_physician_skilled; asserted here so the operator gets a
-  // readable message instead of a raised exception.
-  if (isSkilled(row.care)
-      && !row.physician_name?.trim()) {
+  /*
+   * § 1812.524. Also enforced by trg_physician_skilled on the case and, since core
+   * 0029, by trg_physician_for_referral on the referral; asserted here so the operator
+   * gets a readable message instead of a raised exception.
+   *
+   * `chapter7Applies`, not `isSkilled`. An RN referred for overnight newborn care is
+   * inside Chapter 7 and this check used to let it through — the care type is not in
+   * SKILLED, so no physician was asked for and the database did not ask either.
+   */
+  if (chapter7Applies(providerType, row.care) && !row.physician_name?.trim()) {
     throw new ReferralError(
-      'A skilled case cannot be referred without an ordering physician on the household record.',
+      'A nurses\' registry referral cannot be made without an ordering physician on the '
+      + 'household record.',
     );
   }
 
   const facts: AssignmentFacts = {
     care: row.care,
+    providerType,
     patientName: row.cr_name,
     patientAddress: row.cr_address,
     attendingPhysician: row.physician_name,
@@ -296,7 +321,16 @@ async function assertCaseReferable(tx: Tx, caseId: string): Promise<AssignmentFa
   return facts;
 }
 
-async function assertProviderEligible(tx: Tx, providerId: string, now: Date): Promise<void> {
+/**
+ * Returns the provider's type, because the caller needs it.
+ *
+ * Core 0029 keys Chapter 7 on the referred provider rather than on the care type, so
+ * the § 1812.524 and § 1812.529 checks below cannot be made without knowing who is
+ * being referred. It used to return void and the checks ran on the care type alone.
+ */
+async function assertProviderEligible(
+  tx: Tx, providerId: string, now: Date,
+): Promise<ProviderType> {
   const [provider] = await tx.query<{
     full_name: string; type: never; transports: boolean; status: never;
   }>(
@@ -323,6 +357,7 @@ async function assertProviderEligible(tx: Tx, providerId: string, now: Date): Pr
       `${provider.full_name} cannot be referred: ${result.reason ?? 'not eligible'}.`,
     );
   }
+  return provider.type;
 }
 
 type TimelineType =
@@ -430,6 +465,97 @@ export async function markWrittenStatementSent(
 }
 
 /**
+ * Record that the § 1812.533(b)(4) residence disclosure reached the patient.
+ *
+ * This is a different obligation from the § 1812.5095(f) written statement above, and
+ * the timing is the point: the written statement is due within three California business
+ * days AFTER the referral, and this one must reach the patient BEFORE care begins. So it
+ * is not a follow-up — it is a precondition, and core 0013's `assert_nurse_disclosure`
+ * refuses to let the case reach `active` while it is outstanding.
+ *
+ * It had no screen and no action. Core 0027 armed the flag that trigger reads — nothing
+ * had ever set it — and a gate the console cannot satisfy is worse than no gate, so this
+ * is the path that satisfies it. The alternative was arming the trigger and leaving the
+ * operator unable to engage a nurse at all.
+ *
+ * Settable once, by `disclosure_guard`. There is no correcting a delivery date
+ * afterwards, which is the same posture as every other delivery fact on this record.
+ */
+export async function markNurseDisclosureDelivered(
+  ctx: AuditContext,
+  disclosureId: string,
+  deliveredOn: string,
+  method: string,
+  actor: string,
+): Promise<void> {
+  if (!method.trim()) {
+    throw new ReferralError('Record how the residence disclosure was delivered.');
+  }
+  const handle = await getDb();
+  await handle.transaction(async (tx) => {
+    const [before] = await tx.query<{
+      case_id: string; required: boolean; sent_on: string | Date | null; full_name: string;
+    }>(
+      `SELECT d.case_id, d.nurse_disclosure_required AS required,
+              d.nurse_disclosure_sent_on AS sent_on, p.full_name
+         FROM disclosures d
+         LEFT JOIN providers p ON p.id = d.for_provider_id
+        WHERE d.id = $1
+        FOR UPDATE OF d`,
+      [disclosureId],
+    );
+    if (!before) throw new ReferralError('Disclosure not found.');
+    if (!before.required) {
+      /*
+       * Not an error the operator caused, and not one to wave through either. The flag
+       * is derived from who was referred (core 0027, widened by 0029), so an unarmed
+       * disclosure means Chapter 7 does not reach this referral — and recording a
+       * nurses'-registry delivery against it would put a statement in the compliance
+       * record that was never owed and never made.
+       */
+      throw new ReferralError(
+        'This referral is not a nurses\' registry referral, so § 1812.533(b)(4) requires '
+        + 'no residence disclosure for it. Recording one would be a record of an '
+        + 'obligation that does not exist.',
+      );
+    }
+    if (before.sent_on !== null) {
+      throw new ReferralError(
+        'The residence disclosure is already recorded as delivered. That date is part of '
+        + 'the permanent record and is not corrected in place.',
+      );
+    }
+
+    await tx.query(
+      `UPDATE disclosures
+          SET nurse_disclosure_sent_on = $2, nurse_disclosure_method = $3
+        WHERE id = $1`,
+      [disclosureId, deliveredOn, method.trim()],
+    );
+    await insertTimeline(tx, {
+      caseId: before.case_id,
+      type: 'disclosure',
+      author: actor,
+      body:
+        'Residence disclosure under Civil Code § 1812.533(b)(4) delivered to the patient '
+        + `on ${deliveredOn} by ${method.trim()}`
+        + (before.full_name ? `, for the referral of ${before.full_name}.` : '.'),
+    });
+    await audit({
+      ...ctx,
+      action: 'update',
+      entity: 'disclosure',
+      entityId: disclosureId,
+      diff: {
+        nurseDisclosureSentOn: deliveredOn,
+        nurseDisclosureMethod: method.trim(),
+        caseId: before.case_id,
+      },
+    }, tx);
+  });
+}
+
+/**
  * Record what came of a referral. Spec § 4.6, § 8.
  *
  * Migration 0001 anticipated this write — "Referrals may be updated only to record an
@@ -506,6 +632,29 @@ export async function recordReferralOutcome(
 
     const engaged = input.outcome === 'engaged';
     if (engaged) {
+      /*
+       * § 1812.533(b)(4) is a precondition, not a follow-up: the residence disclosure
+       * must reach the patient BEFORE care begins. `assert_nurse_disclosure` refuses the
+       * transition to `active` while one is outstanding, and since core 0027 armed the
+       * flag it reads, that refusal is reachable — it had never once fired before.
+       *
+       * Asserted here so the operator gets a sentence naming the step instead of a
+       * raised exception from a trigger four frames away.
+       */
+      const [outstanding] = await tx.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM disclosures
+          WHERE case_id = $1 AND nurse_disclosure_required
+            AND nurse_disclosure_sent_on IS NULL`,
+        [referral.case_id],
+      );
+      if (Number(outstanding?.n ?? 0) > 0) {
+        throw new ReferralError(
+          'Civil Code § 1812.533(b)(4) requires the residence disclosure to reach the '
+          + 'patient before care begins, and this case has one outstanding. Record the '
+          + 'delivery on the referral first; the engagement cannot be entered until then.',
+        );
+      }
+
       /**
        * The case moves forward only out of the pre-engagement statuses, for the same
        * reason makeReferral does: an alternate engaged mid-engagement must not drag an

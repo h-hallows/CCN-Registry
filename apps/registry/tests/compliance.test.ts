@@ -23,7 +23,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbHandle } from '@h-hallows/core/db';
-import { caseIdWhere, seededDb, TEST_CTX } from '@h-hallows/core/testing';
+import {
+  caseIdWhere, providerIdByName, seededDb, TEST_CTX,
+} from '@h-hallows/core/testing';
 import {
   addDays, formatISODate, parseISODate, writtenStatementDueOn,
 } from '@h-hallows/core/domain';
@@ -210,22 +212,28 @@ async function one<T>(sql: string, params: unknown[] = []): Promise<T> {
 beforeAll(async () => {
   db = await seededDb();
   const caseId = await caseIdWhere(db, `c.status = 'active'`);
+  // The provider each fixture disclosure is about. Core 0027 made that part of the
+  // record rather than something the insert could leave out.
+  const fixtureProviderId = await providerIdByName(db, 'Yolanda Brooks');
 
   for (const row of FIXTURE) {
     const at = `${row.disclosedOn}T19:00:00Z`;
     const timeline = await one<{ id: string }>(
-      `INSERT INTO timeline_entries (case_id, type, author, body, at)
-       VALUES ($1, 'disclosure', 'operator', $2, $3) RETURNING id`,
-      [caseId, `Spoken disclosure given. Written statement due ${row.dueOn}.`, at],
+      `INSERT INTO timeline_entries (case_id, type, author, body, at, provider_id)
+       VALUES ($1, 'disclosure', 'operator', $2, $3, $4) RETURNING id`,
+      [caseId, `Spoken disclosure given. Written statement due ${row.dueOn}.`, at,
+        fixtureProviderId],
     );
+    // `for_provider_id`: core 0027 derives nurse_disclosure_required from it and
+    // refuses an insert without one. A disclosure is a statement about a named person.
     const disclosure = await one<{ id: string }>(
       `INSERT INTO disclosures
          (case_id, timeline_id, disclosed_to, disclosed_by, method, disclosed_at,
-          written_due_on, written_sent_on, written_method)
-       VALUES ($1, $2, $3, 'operator', 'phone', $4, $5::date, $6::date, $7)
+          written_due_on, written_sent_on, written_method, for_provider_id)
+       VALUES ($1, $2, $3, 'operator', 'phone', $4, $5::date, $6::date, $7, $8)
        RETURNING id`,
       [caseId, timeline.id, row.disclosedTo, at, row.dueOn, row.sentOn,
-        row.sentOn === null ? null : 'email and post'],
+        row.sentOn === null ? null : 'email and post', fixtureProviderId],
     );
     declared.set(disclosure.id, row.state);
   }

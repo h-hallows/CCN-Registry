@@ -34,7 +34,7 @@ import { getDb } from '@h-hallows/core/db';
 import type { Tx } from '@h-hallows/core/db';
 import {
   ASSIGNMENT_FIELDS, ASSIGNMENT_LOG_CORRECTION, ASSIGNMENT_LOG_INSERT,
-  SKILLED_SQL_ARRAY, asISODate, assignmentMissing, feeBasisOf, isSkilled,
+  SKILLED_SQL_ARRAY, asISODate, assignmentMissing, chapter7Applies, feeBasisOf,
   type AssignmentField, type AssignmentFacts,
 } from '@h-hallows/core/domain';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
@@ -306,10 +306,11 @@ export async function integrity(ctx: AuditContext): Promise<RegisterIntegrity> {
     referral_id: string; case_id: string; household_id: string; household: string;
     nurse: string; care: string; referred_at: string;
     cr_name: string | null; cr_address: string | null; physician_name: string | null;
-    starts_on: string | Date | null; fee_pct: string | null;
+    starts_on: string | Date | null; fee_pct: string | null; provider_type: string;
   }>(
     `SELECT r.id AS referral_id, c.id AS case_id, h.id AS household_id,
             h.display_name AS household, p.full_name AS nurse, c.care::text AS care,
+            p.type::text AS provider_type,
             r.referred_at, h.cr_name, h.cr_address, h.physician_name,
             c.starts_on, c.fee_pct
        FROM referrals r
@@ -359,12 +360,20 @@ function iso(v: string | Date | null | undefined): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/**
+ * `provider_type` is part of the row wherever a provider is joined, and absent where
+ * one has not been chosen. Core 0029 keys Chapter 7 on the referred provider as well as
+ * the care type, so a query that knows who is being referred has to say — `null` means
+ * nobody has been, not "not a nurse".
+ */
 function factsOf(row: {
   care: string; cr_name: string | null; cr_address: string | null;
   physician_name: string | null; starts_on: string | Date | null; fee_pct: string | null;
+  provider_type?: string | null;
 }): AssignmentFacts {
   return {
     care: row.care,
+    providerType: (row.provider_type ?? null) as AssignmentFacts['providerType'],
     patientName: row.cr_name,
     patientAddress: row.cr_address,
     attendingPhysician: row.physician_name,
@@ -524,14 +533,15 @@ export async function fileMissingEntry(
     const [row] = await tx.query<{
       care: string; fee_pct: string | null; cr_name: string | null;
       cr_address: string | null; physician_name: string | null; starts_on: string | Date | null;
-      case_id: string; sheets: string;
+      case_id: string; sheets: string; provider_type: string;
     }>(
       `SELECT c.care::text AS care, c.fee_pct, h.cr_name, h.cr_address, h.physician_name,
-              c.starts_on, c.id AS case_id,
+              c.starts_on, c.id AS case_id, p.type::text AS provider_type,
               (SELECT count(*) FROM assignment_log a WHERE a.referral_id = r.id) AS sheets
          FROM referrals r
          JOIN cases c      ON c.id = r.case_id
          JOIN households h ON h.id = c.household_id
+         JOIN providers p  ON p.id = r.provider_id
         WHERE r.id = $1
         FOR UPDATE OF r`,
       [referralId]);
@@ -539,9 +549,12 @@ export async function fileMissingEntry(
     if (Number(row.sheets) > 0) {
       throw new RegisterError('That referral already has an entry.');
     }
-    if (!isSkilled(row.care)) {
+    // By the referred provider, not the care type. It was `isSkilled(row.care)`, which
+    // refused to file the entry an RN on an overnight-newborn case is owed — the same
+    // referral the database had not asked for one for either.
+    if (!chapter7Applies(row.provider_type as never, row.care)) {
       throw new RegisterError(
-        '§ 1812.529 is the nurses’ registry section. It does not reach this care type, '
+        '§ 1812.529 is the nurses’ registry section. It does not reach this referral, '
         + 'and an entry for it would be a record of an obligation that does not exist.',
       );
     }

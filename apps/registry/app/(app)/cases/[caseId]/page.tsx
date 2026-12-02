@@ -14,11 +14,11 @@ import { Documents } from '@/components/Documents';
 import { PortalAccess } from '@/components/PortalAccess';
 import { dueWording, URGENCY_LABEL } from '@/lib/domain/buckets';
 import {
-  ASSIGNMENT_FIELDS, assignmentMissing, civilLA, formatISODate,
+  ASSIGNMENT_FIELDS, assignmentMissing, chapter7Applies, civilLA, formatISODate,
 } from '@h-hallows/core/domain';
-import { SKILLED_CARE_TYPES } from '@/lib/domain/referral';
 import {
-  addNoteAction, endEngagementAction, logCallAction, markWrittenSentAction,
+  addNoteAction, endEngagementAction, logCallAction,
+  markNurseDisclosureDeliveredAction, markWrittenSentAction,
   recordCaseTermsAction, recordConsentAction, recordHouseholdFactsAction,
   recordMonthHoursAction, recordReferralOutcomeAction, recordServiceFailureAction,
   revokeConsentAction, withdrawBenchAction,
@@ -52,8 +52,21 @@ export default async function CasePage({
   // The month in California, which is where every one of these hours was worked.
   const thisMonth = currentMonthISO(now).slice(0, 7);
 
-  const isSkilled = (SKILLED_CARE_TYPES as readonly string[]).includes(kase.care);
-  const physicianMissing = isSkilled && !h.physicianName?.trim();
+  /*
+   * Whether Chapter 7 reaches this case, by the referred provider as well as the care
+   * type. It was the care type alone, so a case filed as `companion` with an RN
+   * referred on it showed "No log sheet required" and no physician banner — while
+   * § 1812.529 and § 1812.524 both applied, and since core 0029 the database refuses
+   * the referral without them.
+   *
+   * The nurse, where there is one: preferred over a non-nurse referral on the same
+   * case, because what the record must supply is decided by the strictest person on it.
+   */
+  const referredType = referrals
+    .map((r) => r.providerType)
+    .find((t) => chapter7Applies(t as never, kase.care)) ?? null;
+  const inChapter7 = chapter7Applies(referredType as never, kase.care);
+  const physicianMissing = inChapter7 && !h.physicianName?.trim();
 
   /*
    * The § 1812.529 facts this record still cannot supply, from the same list the
@@ -63,6 +76,7 @@ export default async function CasePage({
    */
   const missingFacts = assignmentMissing({
     care: kase.care,
+    providerType: referredType as never,
     patientName: h.crName,
     patientAddress: h.crAddress,
     attendingPhysician: h.physicianName,
@@ -267,10 +281,12 @@ export default async function CasePage({
          * The badge is otherwise live and accurate, counting down as the fields are
          * filled, which is exactly what made the false one worth fixing: an operator
          * learns to trust it, and then it certifies a statutory record that does not
-         * exist. `isSkilled` is already computed above for the physician banner.
+         * exist. `inChapter7` is already computed above for the physician banner, and
+         * reads the referred provider's type as well as the care type: an RN on a
+         * companion case is inside § 1812.529, and this badge used to say otherwise.
          */
         right={
-          !isSkilled ? (
+          !inChapter7 ? (
             <span className="text-xs" style={{ color: 'var(--ink-faint)' }}>
               No log sheet required
             </span>
@@ -285,7 +301,7 @@ export default async function CasePage({
           )
         }
       >
-        {!isSkilled ? (
+        {!inChapter7 ? (
           <p
             className="border-b hair px-4 py-3 text-xs leading-relaxed"
             style={{ color: 'var(--ink-faint)' }}
@@ -769,6 +785,68 @@ export default async function CasePage({
                   Written statement due {shortDate(r.writtenDueOn)} — three California
                   business days, per § 1812.5095(f).
                 </p>
+
+                {/*
+                  * § 1812.533(b)(4), which is a different obligation from the written
+                  * statement above and has the opposite timing: the statement is due
+                  * three business days AFTER the referral, and this one must reach the
+                  * patient BEFORE care begins. So it is shown first, and it blocks the
+                  * engagement rather than aging into a breach.
+                  *
+                  * The flag is derived from who was referred, so it appears for a nurse
+                  * referral and not for any other. Nothing had ever set it before core
+                  * 0027 — which meant this form had nothing to show and the gate had
+                  * never fired.
+                  */}
+                {r.nurseDisclosureRequired ? (
+                  r.nurseDisclosureSentOn ? (
+                    <p className="mt-2 text-xs leading-relaxed"
+                      style={{ color: 'var(--color-ok)' }}>
+                      Residence disclosure under § 1812.533(b)(4) delivered{' '}
+                      {shortDate(r.nurseDisclosureSentOn)}
+                      {r.nurseDisclosureMethod ? ` by ${r.nurseDisclosureMethod}` : ''}.
+                    </p>
+                  ) : (
+                    <div className="mt-3 rounded px-3 py-3"
+                      style={{ background: 'var(--page)', border: '1px solid var(--line-soft)' }}>
+                      <p className="text-xs leading-relaxed"
+                        style={{ color: 'var(--color-critical)' }}>
+                        <strong>The residence disclosure has not gone out.</strong>{' '}
+                        {r.providerName} is a nurse, so Civil Code § 1812.533(b)(4)
+                        requires the patient to be told, in their residence, before care
+                        begins — not within three days afterwards. This engagement cannot
+                        be entered until the delivery is recorded, and the database
+                        refuses the status change as well as this screen.
+                      </p>
+                      <ActionForm
+                        action={markNurseDisclosureDeliveredAction}
+                        submitLabel="Record the residence disclosure"
+                      >
+                        <input type="hidden" name="disclosureId" value={r.disclosureId} />
+                        <input type="hidden" name="caseId" value={kase.id} />
+                        <div className="mt-2 grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                          <div>
+                            <label className="label" htmlFor={`nurseOn-${r.id}`}>
+                              Delivered on
+                            </label>
+                            <input id={`nurseOn-${r.id}`} name="deliveredOn" type="date"
+                              className="input" required defaultValue={todayISO} />
+                          </div>
+                          <div>
+                            <label className="label" htmlFor={`nurseHow-${r.id}`}>How</label>
+                            <input id={`nurseHow-${r.id}`} name="method" className="input"
+                              required placeholder="in person, phone" />
+                          </div>
+                        </div>
+                        <p className="mt-2 text-[0.6875rem] leading-relaxed"
+                          style={{ color: 'var(--ink-faint)' }}>
+                          Settable once. There is no correcting this date afterwards, for
+                          the same reason as every other delivery fact on this record.
+                        </p>
+                      </ActionForm>
+                    </div>
+                  )
+                ) : null}
 
                 {!r.writtenSentOn ? (
                   <div className="mt-3">

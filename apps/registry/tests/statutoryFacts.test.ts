@@ -474,7 +474,10 @@ describe('the badge does not certify a record that is not required', () => {
   it('asks whether the section applies before claiming the record is complete', () => {
     const section = factsSection();
     const claim = section.indexOf('All five on the record');
-    const guard = section.indexOf('!isSkilled');
+    // `!inChapter7`, not `!isSkilled`. The guard used to read the care type alone, so a
+    // case filed as companion with an RN referred on it showed "No log sheet required"
+    // while § 1812.529 applied — core 0029.
+    const guard = section.indexOf('!inChapter7');
 
     expect(claim, 'the completeness wording is gone; update this test with it')
       .toBeGreaterThan(-1);
@@ -499,7 +502,7 @@ describe('the badge does not certify a record that is not required', () => {
    * If core ever made the five unconditional, the guard above would start hiding a real
    * gap instead of a phantom one — and this is the test that would say so.
    */
-  it('returns nothing missing for care that is not private duty nursing', async () => {
+  it('returns nothing missing for a referral that is not private duty nursing', async () => {
     const others = await db.query<{ care: string }>(
       `SELECT DISTINCT care FROM cases WHERE deleted_at IS NULL ORDER BY care`);
     const nonNursing = others
@@ -509,10 +512,17 @@ describe('the badge does not certify a record that is not required', () => {
     expect(nonNursing.length, 'the fixture has no non-nursing case to check')
       .toBeGreaterThan(0);
 
+    /*
+     * The provider is named now, and has to be. The premise the badge rests on is not
+     * "this care type needs no log sheet" — it is "this REFERRAL needs no log sheet",
+     * and core 0029 made the difference matter: an RN on a companion case is inside
+     * § 1812.529. A CNA on one is not.
+     */
     for (const care of nonNursing) {
       expect(
         assignmentMissing({
           care,
+          providerType: 'CNA',
           patientName: null,
           patientAddress: null,
           attendingPhysician: null,
@@ -521,6 +531,21 @@ describe('the badge does not certify a record that is not required', () => {
         }),
         `${care} reports missing statutory fields, so the badge's guard now hides them`,
       ).toEqual([]);
+
+      // And the other half: the same care type with a nurse on it reports all five.
+      expect(
+        assignmentMissing({
+          care,
+          providerType: 'RN',
+          patientName: null,
+          patientAddress: null,
+          attendingPhysician: null,
+          startsOn: null,
+          feePct: null,
+        }).length,
+        `an RN referred for ${care} reports nothing missing, so the badge would certify `
+        + 'a § 1812.529 record that does not exist',
+      ).toBe(5);
     }
   });
 
@@ -530,6 +555,9 @@ describe('the badge does not certify a record that is not required', () => {
       expect(
         assignmentMissing({
           care,
+          // Null: a skilled case needs the sheet whoever is referred, which is the
+          // care-type half of the predicate standing on its own.
+          providerType: null,
           patientName: null,
           patientAddress: null,
           attendingPhysician: null,

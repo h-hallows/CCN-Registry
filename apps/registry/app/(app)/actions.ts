@@ -45,7 +45,8 @@ import {
   PROVIDER_TYPES, ProviderEditError, recordProviderFacts, recordStatedRate,
 } from '@/lib/queries/providerEdits';
 import {
-  endEngagement, makeReferral, markWrittenStatementSent, recordReferralOutcome,
+  endEngagement, makeReferral, markNurseDisclosureDelivered, markWrittenStatementSent,
+  recordReferralOutcome,
   ReferralError,
 } from '@/lib/domain/referral';
 import {
@@ -1144,6 +1145,49 @@ export async function markWrittenSentAction(
         ? 'Recorded as sent, with a copy of what went out.'
         : 'Written statement recorded as sent. No copy was attached, so the record '
           + 'says it was sent and cannot produce it.',
+    };
+  } catch (err) {
+    return fail(messageOf(err));
+  }
+}
+
+/**
+ * The § 1812.533(b)(4) residence disclosure, recorded as delivered.
+ *
+ * A different obligation from the § 1812.5095(f) written statement above, and the timing
+ * is why it has its own form: the written statement is due within three California
+ * business days AFTER the referral, and this one must reach the patient BEFORE care
+ * begins. It is a precondition, so recording it is a step in making the referral work
+ * rather than closing one out.
+ *
+ * Until core 0027 the flag this satisfies was never set by anything, so there was
+ * nothing to record and no screen to record it on. Arming the gate without this form
+ * would have left an operator unable to engage a nurse at all.
+ */
+export async function markNurseDisclosureDeliveredAction(
+  _prev: ActionState | undefined, form: FormData,
+): Promise<ActionState> {
+  const { operator, ctx } = await requireOperator();
+  try {
+    const parsed = z.object({
+      disclosureId: uuid,
+      deliveredOn: isoDate,
+      method: z.string().trim().min(2, 'Say how it was delivered.'),
+      caseId: uuid,
+    }).parse({
+      disclosureId: form.get('disclosureId'),
+      deliveredOn: form.get('deliveredOn'),
+      method: form.get('method'),
+      caseId: form.get('caseId'),
+    });
+
+    await markNurseDisclosureDelivered(
+      ctx, parsed.disclosureId, parsed.deliveredOn, parsed.method, operator.displayName);
+    revalidatePath(`/cases/${parsed.caseId}`);
+    revalidatePath('/today');
+    revalidatePath('/compliance');
+    return {
+      ok: 'Residence disclosure recorded as delivered. The engagement can be entered now.',
     };
   } catch (err) {
     return fail(messageOf(err));

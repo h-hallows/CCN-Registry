@@ -44,7 +44,7 @@
  */
 import { getDb, type Tx } from '@h-hallows/core/db';
 import {
-  ASSIGNMENT_FIELDS, assignmentMissing, isSkilled,
+  ASSIGNMENT_FIELDS, assignmentMissing,
   type AssignmentField,
 } from '@h-hallows/core/domain';
 import { audit, type AuditContext } from '@/lib/audit';
@@ -264,14 +264,28 @@ export async function recordHouseholdFacts(
      * hand-run statement too. That is a core migration, recorded in NEXT.md.
      */
     if (before.physician_name?.trim() && next.physicianName === null) {
-      const live = await tx.query<{ id: string; status: string; care: string }>(
-        `SELECT id, status::text AS status, care::text AS care
-           FROM cases
-          WHERE household_id = $1 AND deleted_at IS NULL
-            AND status IN ('referred', 'active')`,
+      /*
+       * In Chapter 7 by the referred provider as well as the care type. It was
+       * `isSkilled(c.care)` alone, so a live case with an RN in the house and
+       * `companion` on the file would let the ordering physician be cleared — the one
+       * fact § 1812.524 required before that nurse could be sent.
+       *
+       * `chapter_7_applies` is the database's own predicate (core 0029), called here
+       * rather than restated, so the two cannot drift.
+       */
+      const live = await tx.query<{ id: string; status: string; in_chapter_7: boolean }>(
+        `SELECT c.id, c.status::text AS status,
+                coalesce(
+                  (SELECT bool_or(chapter_7_applies(p.type, c.care))
+                     FROM referrals r JOIN providers p ON p.id = r.provider_id
+                    WHERE r.case_id = c.id),
+                  chapter_7_applies(NULL, c.care)) AS in_chapter_7
+           FROM cases c
+          WHERE c.household_id = $1 AND c.deleted_at IS NULL
+            AND c.status IN ('referred', 'active')`,
         [householdId],
       );
-      const skilled = live.filter((c) => isSkilled(c.care));
+      const skilled = live.filter((c) => c.in_chapter_7);
       if (skilled.length > 0) {
         throw new StatutoryFactsError(
           'This household has a live private duty nursing case, and Civil Code '
@@ -372,11 +386,20 @@ export async function recordCaseTerms(
       starts_on: string | null; ends_on: string | null; hours_per_week: number | null;
       fee_pct: string | null; rate_agreed: string | null;
       cr_name: string | null; cr_address: string | null; physician_name: string | null;
+      referred_type: string | null;
     }>(
+      // `referred_type`: whoever has been referred on this case, preferring one Chapter
+      // 7 reaches. What the record must supply depends on who is in the house, and the
+      // ordering calls the database's own predicate rather than restating the list.
       `SELECT c.status::text AS status, c.care::text AS care, c.household_id,
               c.starts_on::text, c.ends_on::text, c.hours_per_week,
               c.fee_pct::text, c.rate_agreed::text,
-              h.cr_name, h.cr_address, h.physician_name
+              h.cr_name, h.cr_address, h.physician_name,
+              (SELECT p.type::text FROM referrals r
+                 JOIN providers p ON p.id = r.provider_id
+                WHERE r.case_id = c.id
+                ORDER BY chapter_7_applies(p.type, c.care) DESC
+                LIMIT 1) AS referred_type
          FROM cases c JOIN households h ON h.id = c.household_id
         WHERE c.id = $1 AND c.deleted_at IS NULL
           FOR UPDATE OF c`,
@@ -439,6 +462,7 @@ export async function recordCaseTerms(
      */
     const gap = stillMissing(assignmentMissing({
       care: before.care,
+      providerType: before.referred_type as never,
       patientName: before.cr_name,
       patientAddress: before.cr_address,
       attendingPhysician: before.physician_name,

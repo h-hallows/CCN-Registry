@@ -99,6 +99,8 @@ export interface CaseReferralRow {
   id: string;
   providerId: string;
   providerName: string;
+  /** The provider's type. Chapter 7 attaches to who was referred — see core 0029. */
+  providerType: string;
   referredAt: string;
   referredBy: string;
   outcome: string | null;
@@ -110,6 +112,14 @@ export interface CaseReferralRow {
   writtenDueOn: string;
   writtenSentOn: string | null;
   writtenMethod: string | null;
+  /**
+   * § 1812.533(b)(4). Derived by the database from the referred provider's type (core
+   * 0027, widened by 0029), never supplied — and a precondition rather than a
+   * follow-up: the case cannot reach `active` while an armed one is undelivered.
+   */
+  nurseDisclosureRequired: boolean;
+  nurseDisclosureSentOn: string | null;
+  nurseDisclosureMethod: string | null;
   /** The copy of the statement that went out, if one was kept. Migration 0018. */
   writtenStatementDocumentId: string | null;
 }
@@ -180,9 +190,12 @@ export async function getCase(
 
   const referrals = await query(
     `SELECT r.id, r.provider_id, r.referred_at, r.referred_by, r.outcome, r.outcome_note,
-            p.full_name, d.id AS disclosure_id, d.disclosed_to, d.disclosed_at, d.method,
+            p.full_name, p.type::text AS provider_type,
+            d.id AS disclosure_id, d.disclosed_to, d.disclosed_at, d.method,
             d.written_due_on, d.written_sent_on, d.written_method,
-            d.written_statement_document_id
+            d.written_statement_document_id,
+            d.nurse_disclosure_required, d.nurse_disclosure_sent_on,
+            d.nurse_disclosure_method
        FROM referrals r
        JOIN providers p ON p.id = r.provider_id
        JOIN disclosures d ON d.id = r.disclosure_id
@@ -266,6 +279,7 @@ export async function getCase(
       id: String(r.id),
       providerId: String(r.provider_id),
       providerName: String(r.full_name),
+      providerType: String(r.provider_type),
       referredAt: asTimestamp(r.referred_at),
       referredBy: String(r.referred_by),
       outcome: (r.outcome as string) ?? null,
@@ -278,6 +292,9 @@ export async function getCase(
       writtenSentOn: asDate(r.written_sent_on),
       writtenMethod: (r.written_method as string) ?? null,
       writtenStatementDocumentId: (r.written_statement_document_id as string) ?? null,
+      nurseDisclosureRequired: r.nurse_disclosure_required === true,
+      nurseDisclosureSentOn: asDate(r.nurse_disclosure_sent_on),
+      nurseDisclosureMethod: (r.nurse_disclosure_method as string) ?? null,
     })),
   };
 }

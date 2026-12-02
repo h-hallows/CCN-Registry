@@ -11,10 +11,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { DbHandle } from '@h-hallows/core/db';
 import { caseIdWhere, expectRejection, providerIdByName, seededDb, TEST_CTX } from '@h-hallows/core/testing';
 import {
-  endEngagement, makeReferral, markWrittenStatementSent, recordReferralOutcome,
-  ReferralError,
+  endEngagement, makeReferral, markNurseDisclosureDelivered, markWrittenStatementSent,
+  recordReferralOutcome, ReferralError,
 } from '@/lib/domain/referral';
 import { shortlistFor } from '@/lib/queries/match';
+import { civilLA, formatISODate } from '@h-hallows/core/domain';
 
 let db: DbHandle;
 
@@ -96,7 +97,15 @@ describe('I3 — no referral without a disclosure, through the sanctioned path',
 
   it('writes the disclosure and the referral in one transaction, or neither', async () => {
     const caseId = await caseIdWhere(db, `c.status = 'matching' AND c.care = 'overnight_newborn'`);
-    const providerId = await providerIdByName(db, 'Rosalind Pham');
+    /*
+     * A CNA, not the RN this used to pass. Core 0029 keys Chapter 7 on the referred
+     * provider, so referring a nurse to this case now requires an ordering physician
+     * and the five § 1812.529 facts — which the Shaw household does not have, and
+     * correctly does not, because nobody has had that conversation with them. This test
+     * is about whether the disclosure and the referral go in together; a referral it can
+     * lawfully make is the right fixture for it.
+     */
+    const providerId = await providerIdByName(db, 'Yolanda Brooks');
     const before = await db.query<{ n: string }>(`SELECT count(*) AS n FROM disclosures`);
 
     const result = await makeReferral(TEST_CTX, {
@@ -127,7 +136,12 @@ describe('I3 — no referral without a disclosure, through the sanctioned path',
      * whether the earlier writes come back. The submissions suite in 38e0185 uses the
      * same technique; I3 is the older and more load-bearing of the two and had none.
      */
-    const caseId = await caseIdWhere(db, `c.status = 'active'`);
+    // A case that can lawfully take this referral. Imelda Santoyo is an RN, and core
+    // 0029 keys § 1812.524 on the referred provider — so an active case whose household
+    // has no ordering physician is refused before the probe below ever runs, which is
+    // the trivially-satisfied shape this test was rewritten to avoid in the first place.
+    const caseId = await caseIdWhere(
+      db, `c.status = 'active' AND h.physician_name IS NOT NULL`);
     const providerId = await providerIdByName(db, 'Imelda Santoyo');
 
     await db.exec(`
@@ -319,25 +333,171 @@ describe('§ 8 — recording what came of a referral', () => {
    * so drawing from the seed's handful of matching cases makes each test depend on how
    * many ran before it.
    */
-  async function freshReferral(): Promise<{ referralId: string; caseId: string; providerId: string }> {
+  async function freshReferral(): Promise<{
+    referralId: string; caseId: string; providerId: string; disclosureId: string;
+  }> {
+    /*
+     * The full § 1812.529 record, because this fixture refers a nurse.
+     *
+     * It used to be a companion case with a physician and nothing else, and it worked
+     * because the log sheet was keyed on the care type. Core 0029 keys it on the
+     * referred provider, and Rosalind Pham is an RN — so the patient's name and
+     * address, the start date and the fee are all required, as they would be for a real
+     * referral of a nurse. Supplying them is the fixture agreeing with the statute
+     * rather than working around it.
+     */
     const [household] = await db.query<{ id: string }>(
-      `INSERT INTO households (display_name, dm_name, cr_area, physician_name)
-       VALUES ('Outcome Fixture', 'Outcome Decision Maker', 'Beverly Hills', 'Dr Fixture')
+      `INSERT INTO households (display_name, dm_name, cr_area, physician_name,
+                               cr_name, cr_address)
+       VALUES ('Outcome Fixture', 'Outcome Decision Maker', 'Beverly Hills', 'Dr Fixture',
+               'Outcome Care Recipient', '1 Outcome Way, Beverly Hills, CA')
        RETURNING id`,
     );
     const [kase] = await db.query<{ id: string }>(
-      `INSERT INTO cases (household_id, status, care) VALUES ($1, 'matching', 'companion')
+      `INSERT INTO cases (household_id, status, care, starts_on, fee_pct)
+       VALUES ($1, 'matching', 'companion',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 18)
        RETURNING id`,
       [household!.id],
     );
     const caseId = kase!.id;
     const providerId = await providerIdByName(db, 'Rosalind Pham');
-    const { referralId } = await makeReferral(TEST_CTX, {
+    const { referralId, disclosureId } = await makeReferral(TEST_CTX, {
       caseId, providerId, disclosedTo: 'Outcome Household', disclosedBy: 'operator',
       method: 'phone', spokenDisclosureGiven: true,
     });
-    return { referralId, caseId, providerId };
+    /*
+     * § 1812.533(b)(4) delivered, through the action an operator uses. Rosalind Pham is
+     * an RN, so core 0027 arms the residence disclosure and the case cannot reach
+     * `active` until it has gone out — which is the whole point of that gate, and is
+     * why the fixture records the delivery rather than reaching round it.
+     */
+    await markNurseDisclosureDelivered(
+      TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'phone', 'operator');
+    return { referralId, caseId, providerId, disclosureId };
   }
+
+  it('refuses a nurse referral with no ordering physician, in words', async () => {
+    /*
+     * § 1812.524, by the referred provider rather than the care type — core 0029. An RN
+     * on a case filed as `companion` is inside Chapter 7, and this used to be
+     * `isSkilled(row.care)`, which let it through.
+     *
+     * The assertion is on the WORDING, not just on the refusal. The database trigger
+     * refuses it too, so dropping this check leaves the suite green and the operator
+     * staring at a raised plpgsql exception — which is the whole reason the check is
+     * duplicated in the app at all. A test that only asserted "it is refused" could not
+     * tell the two apart, and did not.
+     */
+    const [household] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, cr_area, cr_name, cr_address)
+       VALUES ('No Physician Fixture', 'No Physician DM', 'Beverly Hills',
+               'No Physician CR', '3 Outcome Way, Beverly Hills, CA')
+       RETURNING id`,
+    );
+    const [kase] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, status, care, starts_on, fee_pct)
+       VALUES ($1, 'matching', 'companion',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 18)
+       RETURNING id`,
+      [household!.id],
+    );
+    const providerId = await providerIdByName(db, 'Rosalind Pham');
+
+    await expect(makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId, disclosedTo: 'No Physician DM',
+      disclosedBy: 'operator', method: 'phone', spokenDisclosureGiven: true,
+    })).rejects.toThrow(ReferralError);
+    await expect(makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId, disclosedTo: 'No Physician DM',
+      disclosedBy: 'operator', method: 'phone', spokenDisclosureGiven: true,
+    })).rejects.toThrow(/nurses' registry referral cannot be made without an ordering physician/);
+
+    // And a CNA on the same case goes through: the care type is not what decides it.
+    const cna = await providerIdByName(db, 'Yolanda Brooks');
+    const ok = await makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId: cna, disclosedTo: 'No Physician DM',
+      disclosedBy: 'operator', method: 'phone', spokenDisclosureGiven: true,
+    });
+    expect(ok.referralId).toBeTruthy();
+  });
+
+  it('refuses the engagement while the residence disclosure is outstanding', async () => {
+    /*
+     * The gate, driven directly. Before core 0027 `nurse_disclosure_required` was never
+     * set by anything, so `assert_nurse_disclosure` had never fired and a nursing case
+     * could reach `active` with the one disclosure § 1812.533(b)(4) requires before care
+     * begins never delivered.
+     */
+    const [household] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, cr_area, physician_name,
+                               cr_name, cr_address)
+       VALUES ('Undelivered Fixture', 'Undelivered DM', 'Beverly Hills', 'Dr Fixture',
+               'Undelivered CR', '2 Outcome Way, Beverly Hills, CA')
+       RETURNING id`,
+    );
+    const [kase] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, status, care, starts_on, fee_pct)
+       VALUES ($1, 'matching', 'companion',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 18)
+       RETURNING id`,
+      [household!.id],
+    );
+    const providerId = await providerIdByName(db, 'Rosalind Pham');
+    const { referralId, disclosureId } = await makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId, disclosedTo: 'Undelivered DM',
+      disclosedBy: 'operator', method: 'phone', spokenDisclosureGiven: true,
+    });
+
+    // Armed by the database, with nobody setting it.
+    const [armed] = await db.query<{ required: boolean }>(
+      `SELECT nurse_disclosure_required AS required FROM disclosures WHERE id = $1`,
+      [disclosureId]);
+    expect(armed!.required).toBe(true);
+
+    await expect(recordReferralOutcome(TEST_CTX, {
+      referralId, outcome: 'engaged', actor: 'operator',
+    })).rejects.toThrow(/1812\.533\(b\)\(4\)/);
+
+    // And it goes through once the delivery is recorded.
+    await markNurseDisclosureDelivered(
+      TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'in person', 'operator');
+    const after = await recordReferralOutcome(TEST_CTX, {
+      referralId, outcome: 'engaged', actor: 'operator',
+    });
+    expect(after.engaged).toBe(true);
+    const [live] = await db.query<{ status: string }>(
+      `SELECT status::text AS status FROM cases WHERE id = $1`, [kase!.id]);
+    expect(live!.status).toBe('active');
+  });
+
+  it('refuses to record a delivery for a referral Chapter 7 does not reach', async () => {
+    // A nurses'-registry delivery against a companion referral would be a record of an
+    // obligation that does not exist, which is the § 1812.529 false-entry problem in a
+    // different column.
+    const [household] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, cr_area)
+       VALUES ('Unarmed Outcome Fixture', 'Unarmed DM', 'Beverly Hills') RETURNING id`,
+    );
+    const [kase] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, status, care) VALUES ($1, 'matching', 'companion')
+       RETURNING id`, [household!.id]);
+    const providerId = await providerIdByName(db, 'Yolanda Brooks');
+    const { disclosureId } = await makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId, disclosedTo: 'Unarmed DM', disclosedBy: 'operator',
+      method: 'phone', spokenDisclosureGiven: true,
+    });
+    await expect(markNurseDisclosureDelivered(
+      TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'phone', 'operator',
+    )).rejects.toThrow(/obligation that does not exist/);
+  });
+
+  it('records a delivery once and refuses to restate it', async () => {
+    const { disclosureId } = await freshReferral();
+    await expect(markNurseDisclosureDelivered(
+      TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'post', 'operator',
+    )).rejects.toThrow(/already recorded as delivered/);
+  });
 
   it('engaging sets the primary provider, moves the case on, and starts the clock', async () => {
     const { referralId, caseId, providerId } = await freshReferral();
