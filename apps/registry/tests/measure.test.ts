@@ -373,6 +373,52 @@ describe('capacity', () => {
     );
     expect(cap.months[cap.months.length - 1]!.month).toBe(la.m);
 
+    /*
+     * AND THE SERIES REACHES IT FROM EVERY DAY OF THE MONTH, not only from the days
+     * when it happens to.
+     *
+     * The assertion above passed for a month and then failed at midnight on 1 December
+     * with nothing changed but the date. `generate_series` stepped from
+     * min(referred_on) — a day of the month — in one-month strides, so the last stride
+     * before "today" was the 14th of last month and the series ended there. For the
+     * first thirteen days of every month the month in progress was simply absent and
+     * the partial flag sat on a month that had finished; which days depended on the day
+     * of the month of the first referral this registry ever made.
+     *
+     * Counting the rows is what makes this independent of today's date: the span from
+     * the first referral's month to this one is arithmetic on two months, and a series
+     * that stops short has the wrong number of rows on every day of the year rather
+     * than on some of them.
+     */
+    const span = await one<{ n: string }>(
+      `SELECT (
+         (date_part('year', (SELECT date_trunc('month',
+             (now() AT TIME ZONE 'America/Los_Angeles')::date)))
+          - date_part('year', (SELECT date_trunc('month', min(referred_on)) FROM cases
+                                WHERE referred_on IS NOT NULL))) * 12
+         + (date_part('month', (SELECT date_trunc('month',
+             (now() AT TIME ZONE 'America/Los_Angeles')::date)))
+            - date_part('month', (SELECT date_trunc('month', min(referred_on)) FROM cases
+                                   WHERE referred_on IS NOT NULL)))
+         + 1)::int::text AS n`,
+    );
+    expect(
+      cap.months.length,
+      'the series does not run from the first referral to the month in progress. On a '
+      + 'day earlier in the month than the first referral ever made, it stops a month '
+      + 'short and the screen loses the month everybody is in.',
+    ).toBe(Number(span.n));
+
+    // No month missing in the middle either, which the count alone would not show.
+    for (let i = 1; i < cap.months.length; i += 1) {
+      const prev = new Date(`${cap.months[i - 1]!.month}T00:00:00Z`);
+      const here = new Date(`${cap.months[i]!.month}T00:00:00Z`);
+      const gap = (here.getUTCFullYear() - prev.getUTCFullYear()) * 12
+        + (here.getUTCMonth() - prev.getUTCMonth());
+      expect(gap, `the series jumps from ${cap.months[i - 1]!.month} to ${cap.months[i]!.month}`)
+        .toBe(1);
+    }
+
     // And the fix stays fixed. A date in this module decided by the server is the defect.
     const src = readFileSync(join(import.meta.dirname, '..', 'lib/queries/measure.ts'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

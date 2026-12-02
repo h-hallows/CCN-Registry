@@ -354,10 +354,28 @@ export async function capacity(ctx: AuditContext): Promise<Capacity> {
        SELECT (now() AT TIME ZONE 'America/Los_Angeles')::date AS d
      ),
      span AS (
-       SELECT date_trunc('month', generate_series(
-                coalesce((SELECT min(referred_on) FROM cases WHERE referred_on IS NOT NULL),
-                         (SELECT d FROM today)),
-                (SELECT d FROM today), interval '1 month'))::date AS month
+       /*
+        * THE SERIES WALKS MONTH STARTS, NOT DATES A MONTH APART.
+        *
+        * It used to step from "min(referred_on)" — a day of the month, say the 14th —
+        * in one-month strides and truncate each result. "generate_series" stops at the
+        * last value that does not pass the end, so on the 2nd of December the final
+        * stride was 14 November and the series ended at November. The month in progress
+        * was absent from the screen for the first thirteen days of every month, the
+        * "partial" flag sat on a month that had finished, and which months those were
+        * depended on the day of the month of the first referral this registry ever made.
+        *
+        * Truncating both ends first makes the last row "date_trunc('month', today)" by
+        * construction, for every day of every month. Found when the clock rolled past
+        * midnight into December and three tests went red with nothing changed but the
+        * date — which is the same way the two defects in V1-REVIEW § 2 were found.
+        */
+       SELECT generate_series(
+                date_trunc('month',
+                  coalesce((SELECT min(referred_on) FROM cases WHERE referred_on IS NOT NULL),
+                           (SELECT d FROM today))),
+                date_trunc('month', (SELECT d FROM today)),
+                interval '1 month')::date AS month
      )
      SELECT s.month::text,
             s.month = date_trunc('month', (SELECT d FROM today))::date AS partial,
