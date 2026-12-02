@@ -47,7 +47,15 @@ const nextConfig: NextConfig = {
      *
      * `/**` and not one route: every surface here reads the database.
      */
-    '/**': ['./supabase-root-ca.crt'],
+    /*
+     * BOTH PATHS, because this app is built from the repository root — vercel.json sets
+     * `buildCommand: npm run build --workspace=@h-hallows/registry` and
+     * `outputDirectory: apps/registry/.next` — so the function's working directory is
+     * not the Next app directory, and which of the two `NODE_EXTRA_CA_CERTS` resolves
+     * against is not something to find out by watching /api/health stay wrong. The
+     * external site has no workspace and needed only the first.
+     */
+    '/**': ['./supabase-root-ca.crt', '../../supabase-root-ca.crt'],
   },
   // The data here is health-adjacent information about private individuals.
   // No public surface in V1 (§ 9), so nothing is indexable and nothing is cached.
