@@ -56,9 +56,22 @@ export function CredentialVaultFields({
         </p>
       </div>
       <div>
+        {/*
+          * NO DEFAULT. Both date fields here record something somebody did, and a form
+          * that arrives with today in them records it whether or not anybody did it.
+          *
+          * The rule is already enforced on the statutory facts section and on rate
+          * bands, with tests in both places — the one place it was not enforced is the
+          * one where the act is physical. § 1812.528 asks a nurses' registry to have
+          * inspected the licence; a pre-filled "inspected on" turns that into something
+          * an operator confirms by not noticing a field.
+          */}
         <label className="label" htmlFor="verifiedOn">Verified on</label>
         <input id="verifiedOn" name="verifiedOn" type="date" className="input"
-          required defaultValue={todayISO} />
+          required max={todayISO} />
+        <p className="mt-1 text-[0.6875rem]" style={{ color: 'var(--ink-faint)' }}>
+          The day you looked it up, which is not necessarily today.
+        </p>
       </div>
       <div>
         <label className="label" htmlFor="verificationSource">Verified how</label>
@@ -90,7 +103,10 @@ export function CredentialVaultFields({
           <div>
             <label className="label" htmlFor="inspectedOn">Inspected on</label>
             <input id="inspectedOn" name="inspectedOn" type="date" className="input"
-              defaultValue={todayISO} />
+              max={todayISO} />
+            <p className="mt-1 text-[0.6875rem]" style={{ color: 'var(--ink-faint)' }}>
+              The day you physically examined it. Left blank until you have.
+            </p>
           </div>
         </>
       ) : null}

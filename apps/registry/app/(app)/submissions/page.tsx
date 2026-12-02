@@ -165,13 +165,14 @@ export default async function SubmissionsPage() {
                       </div>
                       <div>
                         <label className="label" htmlFor={`verifiedOn-${s.id}`}>Verified on</label>
+                        {/* No default. See the note on `inspectedOn` below. */}
                         <input
                           id={`verifiedOn-${s.id}`}
                           name="verifiedOn"
                           type="date"
                           className="input"
                           required
-                          defaultValue={todayISO}
+                          max={todayISO}
                         />
                       </div>
                       <div>
@@ -213,12 +214,28 @@ export default async function SubmissionsPage() {
                             <label className="label" htmlFor={`inspectedOn-${s.id}`}>
                               Inspected on
                             </label>
+                            {/*
+                              * NO DEFAULT, and the line that decides which date fields
+                              * in this console may have one.
+                              *
+                              * A date may default to today when submitting the form IS
+                              * the act — "record as sent", "given on" — because the
+                              * operator is doing the thing as they file it, and today
+                              * is the answer.
+                              *
+                              * These two are not that. Verifying a licence with the
+                              * issuing body and physically examining the paper are acts
+                              * done before this form is opened, possibly weeks before,
+                              * and § 1812.528 asks the registry to have done the second
+                              * one. A pre-filled date turns that into something an
+                              * operator confirms by not noticing a field.
+                              */}
                             <input
                               id={`inspectedOn-${s.id}`}
                               name="inspectedOn"
                               type="date"
                               className="input"
-                              defaultValue={todayISO}
+                              max={todayISO}
                             />
                           </div>
                         </>

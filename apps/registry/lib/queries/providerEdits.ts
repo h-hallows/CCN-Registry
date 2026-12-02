@@ -601,6 +601,37 @@ export async function recordStatedRate(
   const rateHourly = trimmed(input.rateHourly);
   const rateNotes = trimmed(input.rateNotes);
 
+  /*
+   * THE BOUND, HERE AS WELL AS IN THE SCHEMA ABOVE IT.
+   *
+   * `> 0, <= 1000` lived in three zod schemas in `app/(app)/actions.ts` and nowhere
+   * else. This module is what those actions call and the only thing that writes
+   * `providers.rate_hourly` — so a caller reaching it directly wrote a negative hourly
+   * rate, and a negative hourly rate is not a number any provider stated.
+   *
+   * Core 0039 adds the CHECK, which is the control. This is here so the operator gets a
+   * sentence instead of a raised constraint, and so the module's contract does not
+   * depend on the caller having validated first.
+   *
+   * NOT A CAP. I5 and § 1812.5095(b)(3): the figure is the provider's own and nothing
+   * here computes, suggests, caps or defaults it. The ceiling refuses a typo — a
+   * four-figure number in this field is a rate entered in cents far more often than a
+   * rate — and is deliberately far above anything real so that it never becomes one.
+   * `null` passes: "no rate stated" is a real answer and the form says so.
+   */
+  if (rateHourly !== null) {
+    const asRate = Number(rateHourly);
+    if (!Number.isFinite(asRate) || asRate <= 0) {
+      throw new ProviderEditError(
+        'A rate has to be more than nothing. Leave it empty if they would rather talk '
+        + 'about it.',
+      );
+    }
+    if (asRate > 1000) {
+      throw new ProviderEditError('That looks like a typo rather than an hourly rate.');
+    }
+  }
+
   const { query } = await getDb();
   const [before] = await query<{ rate_hourly: string | null; rate_notes: string | null }>(
     `SELECT rate_hourly::text AS rate_hourly, rate_notes

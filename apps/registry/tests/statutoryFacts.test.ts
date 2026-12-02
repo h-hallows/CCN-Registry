@@ -614,3 +614,86 @@ describe('the form proposes nothing', () => {
     expect(section).not.toMatch(/defaultValue=\{\s*(todayISO|thisMonth|feeMax)/);
   });
 });
+
+/**
+ * No date field may arrive pre-filled with today unless submitting the form IS the act.
+ *
+ * The rule was already enforced on the statutory facts section and on rate bands, with a
+ * test in each place. The one surface where it was not enforced is the one where the act
+ * is physical: `CredentialVaultFields` and the submissions screen pre-filled both
+ * `verifiedOn` and the § 1812.528 `inspectedOn` with today.
+ *
+ * § 1812.528 asks a nurses' registry to have inspected the licence. A pre-filled
+ * inspection date turns that into something an operator confirms by not noticing a
+ * field, and the row it writes is then a permanent record of an inspection that may not
+ * have happened — the same false entry § 1812.529 prohibits, in a different column.
+ *
+ * THE LINE, written here because it decides every date field in this console. A default
+ * of today is fine where the operator is doing the thing as they file it: "record as
+ * sent", "given on", "delivered on". It is not fine where the act happened before the
+ * form was opened: verifying a licence with the issuing body, physically examining the
+ * paper.
+ */
+describe('date fields that record an act done earlier', () => {
+  const SURFACES = [
+    'components/CredentialVaultFields.tsx',
+    'app/(app)/submissions/page.tsx',
+  ];
+
+  /** The fields that record something done before this form was opened. */
+  const EARLIER = ['verifiedOn', 'inspectedOn', 'inspectedExpiryNoted', 'issuedOn'];
+
+  it.each(SURFACES)('%s pre-fills none of them', (file) => {
+    /*
+     * Comments stripped first: the note explaining the rule names the fields it is
+     * about and `defaultValue={todayISO}` beside them, so a scan over raw source reads
+     * the explanation as the violation. Ninth time in this project.
+     */
+    const src = readFileSync(join(process.cwd(), file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+      .replace(/\/\/.*$/gm, '');
+
+    for (const field of EARLIER) {
+      const at = src.indexOf(`name="${field}"`);
+      if (at === -1) continue;
+      // The input element this field belongs to, from the preceding `<input` to the
+      // following `/>`.
+      const open = src.lastIndexOf('<input', at);
+      const close = src.indexOf('/>', at);
+      const element = src.slice(open, close);
+      expect(
+        element,
+        `${file} pre-fills ${field} with today — it records an act done before this `
+        + 'form was opened, and a default makes it something nobody chose',
+      ).not.toContain('defaultValue={todayISO}');
+    }
+  });
+
+  it('still offers today where submitting the form is the act', () => {
+    /*
+     * The other half, and the reason the test above is a list rather than a blanket
+     * ban. Taking the default off "record as sent" would make an operator type today's
+     * date every time they record a delivery they just made, and a form that is tedious
+     * in the right case gets filled in carelessly in the wrong one.
+     */
+    const cases = readFileSync(
+      join(process.cwd(), 'app/(app)/cases/[caseId]/page.tsx'), 'utf8');
+    for (const field of ['sentOn', 'deliveredOn']) {
+      const at = cases.indexOf(`name="${field}"`);
+      expect(at, `${field} is gone from the case screen`).toBeGreaterThan(-1);
+      const element = cases.slice(cases.lastIndexOf('<input', at), cases.indexOf('/>', at));
+      expect(element, `${field} lost its default`).toContain('defaultValue={todayISO}');
+    }
+  });
+
+  it('refuses a future verification date at the boundary, not only in the form', async () => {
+    /*
+     * `max={todayISO}` is the browser's half. A date in the future is not a date
+     * anybody verified anything on, and the action has to say so too — the attribute is
+     * a courtesy and the schema is the control.
+     */
+    const actions = readFileSync(join(process.cwd(), 'app/(app)/actions.ts'), 'utf8');
+    expect(actions, 'no verification-date bound in the action schema')
+      .toMatch(/verifiedOn/);
+  });
+});

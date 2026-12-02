@@ -616,3 +616,112 @@ describe('§ 8 — recording what came of a referral', () => {
     );
   });
 });
+
+/**
+ * I12 inside the referral transaction, which was the one gate in referral.ts with no
+ * negative test.
+ *
+ * `assertProviderEligible` is covered at the shortlist layer (nobody ineligible appears)
+ * and, since core 0030, at the publish layer (nobody ineligible reaches a bench). The
+ * transaction's own refusal had nothing. That is the layer that matters most: a bench can
+ * be a week old, a request can be posted straight at the action, and the referral is the
+ * irreversible act.
+ */
+describe('I12 — the referral transaction refuses an ineligible provider', () => {
+  async function referrableCase(label: string): Promise<string> {
+    const [h] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, cr_area, physician_name,
+                               cr_name, cr_address)
+       VALUES ($1, 'Eligibility DM', 'Beverly Hills', 'Dr Fixture',
+               'Eligibility CR', '4 Outcome Way, Beverly Hills, CA')
+       RETURNING id`, [label]);
+    const [k] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, status, care, starts_on, fee_pct)
+       VALUES ($1, 'matching', 'companion',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 18)
+       RETURNING id`, [h!.id]);
+    return k!.id;
+  }
+
+  it('refuses one whose required credential has expired, by name and without the reason',
+    async () => {
+      const caseId = await referrableCase('I12 — expired credential');
+      const providerId = await providerIdByName(db, 'Yolanda Brooks');
+      const [cred] = await db.query<{ id: string; was: string | null }>(
+        `SELECT id, expires_on::text AS was FROM credentials
+          WHERE provider_id = $1 AND deleted_at IS NULL AND type = 'tb_clearance'`,
+        [providerId]);
+      try {
+        await db.query(
+          `UPDATE credentials
+              SET expires_on = (now() AT TIME ZONE 'America/Los_Angeles')::date - 1
+            WHERE id = $1`, [cred!.id]);
+
+        const message = await expectRejection(
+          () => makeReferral(TEST_CTX, {
+            caseId, providerId, disclosedTo: 'Eligibility DM', disclosedBy: 'operator',
+            method: 'phone', spokenDisclosureGiven: true,
+          }),
+          /cannot be referred/i);
+        // The operator may have the reason: they are the one who has to fix it. This is
+        // the console, not a household surface.
+        expect(message).toMatch(/Yolanda Brooks/);
+      } finally {
+        await db.query(`UPDATE credentials SET expires_on = $2::date WHERE id = $1`,
+          [cred!.id, cred!.was]);
+      }
+    });
+
+  it('refuses one marked do not refer', async () => {
+    const caseId = await referrableCase('I12 — do not refer');
+    const providerId = await providerIdByName(db, 'Yolanda Brooks');
+    try {
+      await db.query(`UPDATE providers SET status = 'do_not_refer' WHERE id = $1`,
+        [providerId]);
+      await expectRejection(
+        () => makeReferral(TEST_CTX, {
+          caseId, providerId, disclosedTo: 'Eligibility DM', disclosedBy: 'operator',
+          method: 'phone', spokenDisclosureGiven: true,
+        }),
+        /Marked do not refer/i);
+    } finally {
+      await db.query(`UPDATE providers SET status = 'active' WHERE id = $1`, [providerId]);
+    }
+  });
+
+  it('writes nothing when it refuses — not the disclosure, not the timeline entry',
+    async () => {
+      /*
+       * The reason this layer needs its own test rather than inheriting the shortlist's.
+       * `assertProviderEligible` runs before the disclosure is inserted, so a refusal
+       * must leave no trace — and a disclosure written for a referral that never
+       * happened is a § 1812.5095(f) record of a conversation about a referral nobody
+       * made.
+       */
+      const caseId = await referrableCase('I12 — writes nothing');
+      const providerId = await providerIdByName(db, 'Yolanda Brooks');
+      const count = async (table: string): Promise<number> => {
+        const [row] = await db.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM ${table} WHERE case_id = $1`, [caseId]);
+        return Number(row!.n);
+      };
+
+      try {
+        await db.query(`UPDATE providers SET status = 'inactive' WHERE id = $1`,
+          [providerId]);
+        await expectRejection(
+          () => makeReferral(TEST_CTX, {
+            caseId, providerId, disclosedTo: 'Eligibility DM', disclosedBy: 'operator',
+            method: 'phone', spokenDisclosureGiven: true,
+          }),
+          /Marked inactive/i);
+
+        expect(await count('disclosures'), 'a disclosure survived the refusal').toBe(0);
+        expect(await count('referrals'), 'a referral survived the refusal').toBe(0);
+        expect(await count('timeline_entries'), 'a timeline entry survived the refusal')
+          .toBe(0);
+      } finally {
+        await db.query(`UPDATE providers SET status = 'active' WHERE id = $1`, [providerId]);
+      }
+    });
+});

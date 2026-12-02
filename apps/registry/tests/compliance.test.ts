@@ -542,3 +542,89 @@ describe('records that predate a rule', () => {
     }
   });
 });
+
+/**
+ * The 180-day re-verification queue, which nothing in this suite touched.
+ *
+ * `REVERIFY_AFTER_DAYS` is 180 and core tests the boundary of `needsReverification`
+ * itself. What had no test anywhere is the screen: `getCompliance` builds a
+ * `reverifyQueue` from it, and nothing in this repository matched `reverif` — so the
+ * threshold was covered as arithmetic and uncovered as a queue an operator works.
+ *
+ * It is not an expiry. A licence can be in date and last checked with the issuing body
+ * ten months ago, and § 3.3's diligence position is that a verification goes stale
+ * whether or not the credential does.
+ */
+describe('the re-verification queue', () => {
+  async function verifiedDaysAgo(days: number): Promise<{ id: string; was: string }> {
+    const [cred] = await db.query<{ id: string; verified_on: string }>(
+      `SELECT c.id, c.verified_on::text FROM credentials c
+         JOIN providers p ON p.id = c.provider_id
+        WHERE c.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status = 'active'
+          AND c.verified_on IS NOT NULL
+          AND c.type = ANY(required_credentials(p.type, p.transports))
+        ORDER BY c.id LIMIT 1`);
+    if (!cred) throw new Error('no verified required credential to age');
+    await db.query(
+      `UPDATE credentials
+          SET verified_on = (now() AT TIME ZONE 'America/Los_Angeles')::date - ($2)::int
+        WHERE id = $1`, [cred.id, days]);
+    return { id: cred.id, was: cred.verified_on };
+  }
+
+  it('leaves a credential verified 180 days ago out of it', async () => {
+    const { id, was } = await verifiedDaysAgo(180);
+    try {
+      const c = await getCompliance(TEST_CTX);
+      expect(
+        c.reverifyQueue.map((r) => r.credentialId),
+        'a credential verified exactly 180 days ago is in the queue; the threshold is '
+        + 'older THAN 180, and an off-by-one here puts work in front of an operator a '
+        + 'day early every time',
+      ).not.toContain(id);
+    } finally {
+      await db.query(`UPDATE credentials SET verified_on = $2::date WHERE id = $1`,
+        [id, was]);
+    }
+  });
+
+  it('puts one verified 181 days ago into it, with what an operator needs', async () => {
+    const { id, was } = await verifiedDaysAgo(181);
+    try {
+      const c = await getCompliance(TEST_CTX);
+      const row = c.reverifyQueue.find((r) => r.credentialId === id);
+      expect(row, 'a credential verified 181 days ago is not in the queue').toBeTruthy();
+      // The three things the work needs: who, what, and when it was last checked.
+      expect(row!.providerName).toBeTruthy();
+      expect(row!.label).toBeTruthy();
+      expect(row!.verifiedOn).toBeTruthy();
+      expect(row!.verificationSource, 'no record of how it was checked last time')
+        .toBeTruthy();
+    } finally {
+      await db.query(`UPDATE credentials SET verified_on = $2::date WHERE id = $1`,
+        [id, was]);
+    }
+  });
+
+  it('is not the same queue as the expiry one', async () => {
+    /*
+     * The distinction worth a test. A credential in date and last checked ten months
+     * ago belongs in `reverifyQueue` and in no sense in `credentialQueue`, and the two
+     * screens read differently: one is diligence, the other is eligibility. Conflating
+     * them would either refuse referrals over a stale check or let a stale check pass
+     * as current.
+     */
+    const { id, was } = await verifiedDaysAgo(400);
+    try {
+      const c = await getCompliance(TEST_CTX);
+      expect(c.reverifyQueue.map((r) => r.credentialId)).toContain(id);
+      expect(
+        c.credentialQueue.map((q) => q.credentialId),
+        'a stale verification was reported as a credential problem',
+      ).not.toContain(id);
+    } finally {
+      await db.query(`UPDATE credentials SET verified_on = $2::date WHERE id = $1`,
+        [id, was]);
+    }
+  });
+});

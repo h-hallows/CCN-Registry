@@ -777,3 +777,87 @@ describe('what the writer normalises before it stores', () => {
     }
   });
 });
+
+/**
+ * I5 — the bound on a stated rate, which lived only in a zod schema three call sites away.
+ *
+ * `> 0, <= 1000` was in three schemas in `app/(app)/actions.ts` and nowhere else. This
+ * module is what those actions call and the only thing that writes
+ * `providers.rate_hourly`, so a caller reaching it directly wrote a negative hourly rate.
+ * Core 0039 adds the CHECK; this is here so the operator gets a sentence rather than a
+ * raised constraint.
+ */
+describe('a stated rate is a number somebody said', () => {
+  // RATED is the provider this file already snapshots and restores for rate writes, so
+  // these tests leave the roster as they found it.
+  const providerId = () => ids.get(RATED)!;
+
+  afterAll(async () => { await restore(RATED); });
+
+  it('refuses a negative one, in the module and not only in the form', async () => {
+    await expect(recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: '-40', rateNotes: null, statedByProvider: true,
+    })).rejects.toThrow(/more than nothing/i);
+  });
+
+  it('refuses zero', async () => {
+    await expect(recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: '0', rateNotes: null, statedByProvider: true,
+    })).rejects.toThrow(/more than nothing/i);
+  });
+
+  it('refuses a four-figure one as a typo rather than a rate', async () => {
+    await expect(recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: '4500', rateNotes: null, statedByProvider: true,
+    })).rejects.toThrow(/typo/i);
+  });
+
+  it('writes nothing when it refuses', async () => {
+    // The refusal is before the read, so there is no audit row and no changed column —
+    // a rejected write that still logged would put a row in an append-only table for a
+    // write that never happened.
+    const [before] = await db.query<{ rate_hourly: string | null }>(
+      `SELECT rate_hourly::text FROM providers WHERE id = $1`, [providerId()]);
+    const [audits] = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM audit_log WHERE entity_id = $1`, [providerId()]);
+
+    await expect(recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: '-1', rateNotes: null, statedByProvider: true,
+    })).rejects.toThrow();
+
+    const [after] = await db.query<{ rate_hourly: string | null }>(
+      `SELECT rate_hourly::text FROM providers WHERE id = $1`, [providerId()]);
+    const [auditsAfter] = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM audit_log WHERE entity_id = $1`, [providerId()]);
+    expect(after!.rate_hourly).toBe(before!.rate_hourly);
+    expect(auditsAfter!.n).toBe(audits!.n);
+  });
+
+  it('accepts a real rate, and an empty one', async () => {
+    /*
+     * The half that keeps the bound from becoming the cap I5 forbids. Nothing in this
+     * system computes, suggests, caps or defaults the figure — so a high but real rate
+     * has to go through, and so does no rate at all, which is what a provider who would
+     * rather talk about it leaves behind.
+     */
+    const high = await recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: '240', rateNotes: null, statedByProvider: true,
+    });
+    expect(high.changed).toBe(true);
+
+    const none = await recordStatedRate(TEST_CTX, providerId(), {
+      rateHourly: null, rateNotes: null, statedByProvider: true,
+    });
+    expect(none.changed).toBe(true);
+    const [after] = await db.query<{ rate_hourly: string | null }>(
+      `SELECT rate_hourly::text FROM providers WHERE id = $1`, [providerId()]);
+    expect(after!.rate_hourly).toBeNull();
+  });
+
+  it('is refused by the database too, not only by this module', async () => {
+    // Core 0039. The module's check is a readable message; the constraint is the control.
+    await expect(db.query(
+      `UPDATE providers SET rate_hourly = -40 WHERE id = $1`, [providerId()],
+    )).rejects.toThrow(/providers_stated_rate_is_sayable|check constraint/i);
+  });
+});
