@@ -20,8 +20,8 @@ import { audit, type AuditContext } from '@/lib/audit';
 import { emit } from '@/lib/metrics';
 import { asISODate, civilLA, eligibility, formatISODate, writtenStatementDueOn } from '@h-hallows/core/domain';
 import {
-  ASSIGNMENT_LOG_INSERT, assignmentBlockedReason, assignmentMissing, chapter7Applies,
-  feeBasisOf,
+  ASSIGNMENT_LOG_INSERT, STATUTORY_VERSIONS, assignmentBlockedReason, assignmentMissing,
+  chapter7Applies, feeBasisOf,
 } from '@h-hallows/core/domain';
 import type { AssignmentFacts, CredentialLike } from '@h-hallows/core/domain';
 import type { ProviderType } from '@h-hallows/core/schema';
@@ -108,8 +108,8 @@ export async function makeReferral(
     const [disclosure] = await tx.query<{ id: string }>(
       `INSERT INTO disclosures
          (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on,
-          for_provider_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+          for_provider_id, statutory_versions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
        RETURNING id`,
       /*
        * `for_provider_id` is not decoration. CORE 0027 derives
@@ -119,8 +119,20 @@ export async function makeReferral(
        * refused insert, which is the posture we want — the flag was previously
        * omissible and so was never once set.
        */
+      /*
+       * `statutory_versions`: which wording each of the four texts was at this moment.
+       * Core 0038 added the column because one `statutory_version` answered for four
+       * documents, and three of four labels on the household's own compliance screen
+       * were wrong whenever the texts diverged — which they do today, the two
+       * reproduced statutes being at '1' and the two counsel drafts at '0'.
+       *
+       * Written here rather than defaulted, because this is the moment the disclosure
+       * is given and the versions in force then are the fact the record needs. The
+       * column is immutable from the insert.
+       */
       [input.caseId, disclosureTimeline, input.disclosedTo.trim(), input.disclosedBy,
-        input.method, writtenDue, input.providerId],
+        input.method, writtenDue, input.providerId,
+        JSON.stringify(STATUTORY_VERSIONS)],
     );
     if (!disclosure) throw new ReferralError('Could not record the disclosure.');
 
