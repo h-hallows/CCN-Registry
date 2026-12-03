@@ -69,6 +69,19 @@ const tsx = require.resolve('tsx/cli');
  * The explanation lives here rather than in the SQL because this program is a template
  * literal inside a template literal: a backtick in a comment down there closes the
  * string, and the error you get is an esbuild parse failure pointing at the comment.
+ *
+ * SCALAR SUBQUERIES, NOT TWO LEFT JOINS AND A GROUP BY, and this one shipped wrong.
+ * Joining `auth_tokens` AND `sessions` to `users` in one query multiplies the rows: an
+ * operator with three token rows and one session produces three rows, and
+ * `count(s.id) FILTER (...)` then reports three live sessions. It said exactly that,
+ * about somebody who had signed in once — and when a fourth token was minted the count
+ * went to four, which looked like sessions appearing from nowhere and was the fan-out
+ * tracking the token count.
+ *
+ * The lesson is the one this codebase keeps relearning in other forms: an aggregate
+ * over a join of two independent one-to-many relations is not counting what it says it
+ * is counting, and it is wrong in the direction of alarming. `operator:sessions` lists
+ * the rows one per line, which is how this was caught.
  */
 const program = `
 (async () => {
@@ -77,23 +90,24 @@ const program = `
 
   const rows = await query(
     \`SELECT u.email,
-            u.role::text                                   AS role,
-            u.created_at::date::text                       AS created_on,
-            u.disabled_at::date::text                      AS disabled_on,
+            u.role::text              AS role,
+            u.created_at::date::text  AS created_on,
+            u.disabled_at::date::text AS disabled_on,
             -- usable, not merely unexpired; see the note above this program
-            count(t.id) FILTER (
-              WHERE t.consumed_at IS NULL AND t.expires_at > now()
-                AND u.disabled_at IS NULL)::int            AS live_links,
-            count(t.id) FILTER (
-              WHERE t.consumed_at IS NULL AND t.expires_at > now())::int AS unexpired_links,
-            max(t.expires_at)::text                        AS newest_link_expires,
-            count(s.id) FILTER (
-              WHERE s.expires_at > now() AND u.disabled_at IS NULL)::int AS live_sessions
+            (SELECT count(*)::int FROM auth_tokens t
+              WHERE t.user_id = u.id AND t.consumed_at IS NULL
+                AND t.expires_at > now() AND u.disabled_at IS NULL) AS live_links,
+            (SELECT count(*)::int FROM auth_tokens t
+              WHERE t.user_id = u.id AND t.consumed_at IS NULL
+                AND t.expires_at > now())                           AS unexpired_links,
+            (SELECT max(t.expires_at)::text FROM auth_tokens t
+              WHERE t.user_id = u.id AND t.consumed_at IS NULL
+                AND t.expires_at > now())                           AS newest_link_expires,
+            (SELECT count(*)::int FROM sessions s
+              WHERE s.user_id = u.id AND s.expires_at > now()
+                AND u.disabled_at IS NULL)                          AS live_sessions
        FROM users u
-       LEFT JOIN auth_tokens t ON t.user_id = u.id
-       LEFT JOIN sessions s    ON s.user_id = u.id
       WHERE u.role = 'operator'
-      GROUP BY u.id, u.email, u.role, u.created_at, u.disabled_at
       ORDER BY u.created_at\`,
   );
   console.log(JSON.stringify(rows));

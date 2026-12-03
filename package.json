@@ -25,7 +25,8 @@
     "db:seed": "npm run db:seed --workspace=@h-hallows/registry",
     "operator:link": "node scripts/operator-link.mjs",
     "operator:who": "node scripts/operator-who.mjs",
-    "operator:revoke": "node scripts/operator-revoke.mjs"
+    "operator:revoke": "node scripts/operator-revoke.mjs",
+    "operator:sessions": "node scripts/operator-sessions.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

@@ -109,6 +109,31 @@ one has lost its excuse. The low-risk shape when it is done: per-file environmen
 rather than switching the whole suite off `node`, so the other 459 tests keep the
 environment they pass under.
 
+## Owed to this repository — the console's own sessions
+
+**`consumeMagicLink` inserts a session without ending the ones already there.** The
+public platform's `startSession` deletes first, and the comment above it says why: *"a
+user accumulated a live `sessions` row per sign-in for fourteen days each, with no way
+to end any of them"*. That was found and fixed in CCN-external. The console never got
+the fix, and both applications write the same `sessions` table.
+
+It is not purely a defect, which is why it is here rather than done. One live session
+per operator is what the sibling application decided; whether an operator may stay
+signed in on a laptop and a phone at once is a decision about how the tool is used.
+What is not a decision is the second half: signing out ends the current session and
+there is no way to end any of the others. Until today the only lever was disabling the
+account, and that is now `npm run operator:revoke` — disable, then `--restore` — which
+works and is a blunt instrument for "I left myself signed in on a borrowed machine".
+
+**And the shared `sessions` table is worth stating plainly.** Both applications insert
+into it, keyed on `users.id`, and a session row does not record which application
+minted it. The boundary holds today because the public platform's resolver refuses
+`role === 'operator'` outright — *"the console is a different application"* — and the
+console's `getOperator` requires `role = 'operator'`. Two predicates in two
+repositories, each enforcing the boundary from its own side, with nothing in the schema
+saying so. A third consumer of that table, or either predicate relaxed, and a portal
+session becomes a console session. The database should carry it.
+
 ## Owed to core
 
 ### Done, in core v0.2.0
