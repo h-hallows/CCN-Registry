@@ -338,6 +338,12 @@ than an edit to `package.json`.
 What has not: **nobody is watching the runs.** Both failures lasted weeks and both were
 found by looking once, for something else. That is the gap, and it is not a code change.
 
+**Green again**, on each repository's latest commit: core at 3 December 02:05 UTC,
+CCN-external at 02:10, CCN-Registry at 03:49, every step of every job including
+`Tests against Postgres 16` — the step that had been red in core for eleven consecutive
+runs. Recorded with times because "CI is green" is a claim about a moment, and the whole
+of § 4.5 is what happens when it is repeated after it has stopped being true.
+
 ### 4.6 Two backfills that could not run, and the database that noticed
 
 Found the same afternoon, by running the suite against the Docker Postgres to confirm the
