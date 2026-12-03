@@ -14,8 +14,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { app } from './paths';
 
-const ROOTS = ['app', 'lib', 'components'];
+const ROOTS = ['app', 'lib', 'components'].map((d) => app(d));
 
 /** Words that mean a bearer credential in this codebase. */
 const SECRET = /\b(url|token|link|invite|magic|hash)\b/i;
@@ -70,7 +71,7 @@ describe('nothing logs a credential', () => {
   });
 
   it('the sign-in page sends rather than prints, and gates on configuration first', () => {
-    const page = readFileSync('app/login/page.tsx', 'utf8');
+    const page = readFileSync(app('app/login/page.tsx'), 'utf8');
     // Call sites, not the word: the message body says "the registry console".
     expect(consoleCalls(page)).toEqual([]);
     expect(page).toContain('sendMail');
@@ -87,7 +88,7 @@ describe('nothing logs a credential', () => {
   });
 
   it('the issued portal link is handed back, never written to the audit diff', () => {
-    const access = readFileSync('lib/domain/portalAccess.ts', 'utf8');
+    const access = readFileSync(app('lib/domain/portalAccess.ts'), 'utf8');
     expect(consoleCalls(access)).toEqual([]);
     // The audit row records that a link was issued, to whom and when. Not the link.
     const diffs = access.match(/diff: \{[\s\S]*?\n {4}\}/g) ?? [];
@@ -112,7 +113,7 @@ describe('nothing logs a credential', () => {
  * is asserted over the file rather than per action.
  */
 describe('every server action is behind the operator check', () => {
-  const source = readFileSync('app/(app)/actions.ts', 'utf8');
+  const source = readFileSync(app('app/(app)/actions.ts'), 'utf8');
 
   function actions(): { name: string; body: string }[] {
     const out: { name: string; body: string }[] = [];
@@ -156,7 +157,7 @@ describe('every server action is behind the operator check', () => {
 });
 
 describe('the document download route', () => {
-  const route = readFileSync('app/(app)/documents/[documentId]/route.ts', 'utf8');
+  const route = readFileSync(app('app/(app)/documents/[documentId]/route.ts'), 'utf8');
 
   it('checks the operator before it reads anything', () => {
     expect(route.indexOf('requireOperator()')).toBeLessThan(route.indexOf('readDocument('));

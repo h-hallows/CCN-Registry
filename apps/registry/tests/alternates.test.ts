@@ -21,6 +21,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DbHandle } from '@h-hallows/core/db';
 import { caseIdWhere, providerIdByName, seededDb, TEST_CTX } from '@h-hallows/core/testing';
+import { APP, app } from './paths';
 import { AlternateError, recordAlternates, standingAlternates } from '@/lib/queries/alternates';
 import { screenCase } from '@/lib/queries/match';
 import { getToday } from '@/lib/queries/today';
@@ -330,8 +331,8 @@ describe('the target is declared once', () => {
         else if (/\.tsx?$/.test(entry)) files.push(path);
       }
     };
-    walk(join(process.cwd(), 'lib'));
-    walk(join(process.cwd(), 'app'));
+    walk(app('lib'));
+    walk(app('app'));
 
     const offenders = files.filter((f) => {
       if (f.endsWith(join('lib', 'domain', 'buckets.ts'))) return false;
@@ -340,7 +341,7 @@ describe('the target is declared once', () => {
       return /(ALTERNATE_TARGET|THIN_BENCH_TARGET)\s*=\s*\d/.test(src);
     });
 
-    expect(offenders.map((f) => f.replace(process.cwd(), '')), 'a second copy of the target')
+    expect(offenders.map((f) => f.replace(APP, '')), 'a second copy of the target')
       .toEqual([]);
     expect(THIN_BENCH_TARGET).toBe(2);
   });

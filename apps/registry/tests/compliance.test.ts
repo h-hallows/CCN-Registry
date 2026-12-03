@@ -22,6 +22,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { app } from './paths';
 import type { DbHandle } from '@h-hallows/core/db';
 import {
   caseIdWhere, providerIdByName, seededDb, TEST_CTX,
@@ -457,7 +458,7 @@ describe('the rule the state follows', () => {
  */
 describe('records that predate a rule', () => {
   const page = readFileSync(
-    join(process.cwd(), 'app/(app)/compliance/page.tsx'), 'utf8');
+    app('app/(app)/compliance/page.tsx'), 'utf8');
 
   it('reports nothing on a clean database, and renders no panel for it', async () => {
     /*

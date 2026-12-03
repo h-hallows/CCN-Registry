@@ -17,6 +17,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { app } from './paths';
 import type { DbHandle } from '@h-hallows/core/db';
 import {
   caseIdWhere, insertHistoricalFeeSchedule, providerIdByName, seededDb, TEST_CTX,
@@ -464,7 +465,7 @@ describe('the badge does not certify a record that is not required', () => {
    * § 1812.524 refuses a skilled referral without one.
    */
   const page = readFileSync(
-    join(process.cwd(), 'app/(app)/cases/[caseId]/page.tsx'), 'utf8');
+    app('app/(app)/cases/[caseId]/page.tsx'), 'utf8');
 
   /*
    * Comments stripped before anything is located. The explanation beside the badge
@@ -586,7 +587,7 @@ describe('the form proposes nothing', () => {
    * these fields may default to is what the record already says.
    */
   const page = readFileSync(
-    join(process.cwd(), 'app/(app)/cases/[caseId]/page.tsx'), 'utf8');
+    app('app/(app)/cases/[caseId]/page.tsx'), 'utf8');
 
   for (const name of ['crName', 'crAddress', 'physicianName', 'startsOn', 'feePct']) {
     it(`defaults ${name} to the record and to nothing else`, () => {
@@ -649,7 +650,7 @@ describe('date fields that record an act done earlier', () => {
      * about and `defaultValue={todayISO}` beside them, so a scan over raw source reads
      * the explanation as the violation. Ninth time in this project.
      */
-    const src = readFileSync(join(process.cwd(), file), 'utf8')
+    const src = readFileSync(app(file), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
       .replace(/\/\/.*$/gm, '');
 
@@ -677,7 +678,7 @@ describe('date fields that record an act done earlier', () => {
      * in the right case gets filled in carelessly in the wrong one.
      */
     const cases = readFileSync(
-      join(process.cwd(), 'app/(app)/cases/[caseId]/page.tsx'), 'utf8');
+      app('app/(app)/cases/[caseId]/page.tsx'), 'utf8');
     for (const field of ['sentOn', 'deliveredOn']) {
       const at = cases.indexOf(`name="${field}"`);
       expect(at, `${field} is gone from the case screen`).toBeGreaterThan(-1);
@@ -692,7 +693,7 @@ describe('date fields that record an act done earlier', () => {
      * anybody verified anything on, and the action has to say so too — the attribute is
      * a courtesy and the schema is the control.
      */
-    const actions = readFileSync(join(process.cwd(), 'app/(app)/actions.ts'), 'utf8');
+    const actions = readFileSync(app('app/(app)/actions.ts'), 'utf8');
     expect(actions, 'no verification-date bound in the action schema')
       .toMatch(/verifiedOn/);
   });

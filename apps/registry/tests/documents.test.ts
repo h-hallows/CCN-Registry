@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { app } from './paths';
 import type { DbHandle } from '@h-hallows/core/db';
 import { seededDb, TEST_CTX } from '@h-hallows/core/testing';
 import {
@@ -285,7 +286,7 @@ describe('sharing and redacting', () => {
 });
 
 describe('the download route', () => {
-  const route = readFileSync('app/(app)/documents/[documentId]/route.ts', 'utf8');
+  const route = readFileSync(app('app/(app)/documents/[documentId]/route.ts'), 'utf8');
 
   /*
    * A source-level assertion, because the failure it guards against is invisible at
