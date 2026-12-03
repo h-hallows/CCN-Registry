@@ -24,7 +24,8 @@
     "db:reset": "npm run db:reset --workspace=@h-hallows/registry",
     "db:seed": "npm run db:seed --workspace=@h-hallows/registry",
     "operator:link": "node scripts/operator-link.mjs",
-    "operator:who": "node scripts/operator-who.mjs"
+    "operator:who": "node scripts/operator-who.mjs",
+    "operator:revoke": "node scripts/operator-revoke.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

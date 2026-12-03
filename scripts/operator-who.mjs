@@ -56,6 +56,19 @@ const tsx = require.resolve('tsx/cli');
 /*
  * `tsx --eval` transpiles to CJS, where top-level await is an error, so the body is
  * wrapped. Same shape as operator-link.mjs, for the same reason.
+ *
+ * USABLE, NOT MERELY UNEXPIRED, is the distinction `live_links` draws, and it is the
+ * whole point of the column. `consumeMagicLink` requires the user's `disabled_at` to be
+ * NULL as well as the token to be unconsumed and in date, so a disabled account's token
+ * rows sit there unexpired and cannot be used by anybody. Counting those as "live
+ * sign-in links" told somebody who had just disabled an account that a way in was still
+ * open — the opposite of true, on the screen they would check to confirm it was closed.
+ * `unexpired_links` is reported separately, and only for a disabled account, because
+ * the rows do still exist and saying so is not the same as saying they work.
+ *
+ * The explanation lives here rather than in the SQL because this program is a template
+ * literal inside a template literal: a backtick in a comment down there closes the
+ * string, and the error you get is an esbuild parse failure pointing at the comment.
  */
 const program = `
 (async () => {
@@ -67,10 +80,15 @@ const program = `
             u.role::text                                   AS role,
             u.created_at::date::text                       AS created_on,
             u.disabled_at::date::text                      AS disabled_on,
+            -- usable, not merely unexpired; see the note above this program
             count(t.id) FILTER (
-              WHERE t.consumed_at IS NULL AND t.expires_at > now())::int AS live_links,
+              WHERE t.consumed_at IS NULL AND t.expires_at > now()
+                AND u.disabled_at IS NULL)::int            AS live_links,
+            count(t.id) FILTER (
+              WHERE t.consumed_at IS NULL AND t.expires_at > now())::int AS unexpired_links,
             max(t.expires_at)::text                        AS newest_link_expires,
-            count(s.id) FILTER (WHERE s.expires_at > now())::int         AS live_sessions
+            count(s.id) FILTER (
+              WHERE s.expires_at > now() AND u.disabled_at IS NULL)::int AS live_sessions
        FROM users u
        LEFT JOIN auth_tokens t ON t.user_id = u.id
        LEFT JOIN sessions s    ON s.user_id = u.id
@@ -106,12 +124,19 @@ if (rows.length === 0) {
 console.log('Operator accounts:\n');
 for (const r of rows) {
   const flags = [];
-  if (r.disabled_on) flags.push(`DISABLED ${r.disabled_on}`);
-  if (r.live_links > 0) {
-    flags.push(`${r.live_links} live sign-in link${r.live_links === 1 ? '' : 's'}`
-      + ` (newest expires ${r.newest_link_expires})`);
+  if (r.disabled_on) {
+    flags.push(`DISABLED ${r.disabled_on} — cannot sign in, by link or session`);
+    if (r.unexpired_links > 0) {
+      flags.push(`${r.unexpired_links} unexpired token row(s), unusable while disabled`
+        + ` (newest would have expired ${r.newest_link_expires})`);
+    }
+  } else {
+    if (r.live_links > 0) {
+      flags.push(`${r.live_links} live sign-in link${r.live_links === 1 ? '' : 's'}`
+        + ` (newest expires ${r.newest_link_expires})`);
+    }
+    if (r.live_sessions > 0) flags.push(`${r.live_sessions} live session(s)`);
   }
-  if (r.live_sessions > 0) flags.push(`${r.live_sessions} live session(s)`);
 
   /*
    * The comparison that matters, and the reason this script prints OPERATOR_EMAILS
