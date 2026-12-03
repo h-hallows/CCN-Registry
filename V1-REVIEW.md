@@ -282,16 +282,100 @@ off for that connection.
 
 | | |
 |---|---|
-| CCN-core | 39 migrations, 586 tests |
-| CCN-external | 763 tests, 40 routes |
-| CCN-Registry | 479 tests, 19 routes |
-| CI | every suite runs twice — in-memory PGlite and a real Postgres 16 |
+| CCN-core | 39 migrations, 599 tests |
+| CCN-external | 783 tests, 40 routes |
+| CCN-Registry | 485 tests, 19 routes |
+| CI | every suite runs twice — in-memory PGlite and a real Postgres 16. **Red in all three repositories for a fortnight; see § 4.5.** |
 | Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true`, 39 migrations live |
 
 CI previously ran only against PGlite, a WASM build that has already differed in ways
 that mattered: a nested transaction that works pooled deadlocks single-connection, and a
 TRUNCATE lock-ordering bug appeared only there. The layer carrying the legal position
-was never exercised on the engine it ships on. It is now.
+was never exercised on the engine it ships on. It is now — and § 4.5 is about the
+fortnight in which that sentence was true of the configuration and false of the runs.
+
+### 4.5 CI was red in all three repositories, and nobody looked
+
+Found 2 December 2026, by reading the run history for an unrelated reason.
+
+| Repository | Last green before | Consecutive failures | Failing step |
+|---|---|---|---|
+| CCN-core | 2 December, 10:40 | 11 | Tests against Postgres 16 |
+| CCN-external | before 17 November | ~15 | Typecheck |
+| CCN-Registry | before 17 November | ~15 | Typecheck |
+
+**Two independent causes, both of the same kind.**
+
+The applications' was one line in `package-lock.json`. `package.json` was bumped through
+nine core releases; the lockfile's `resolved` field kept naming the 17 November commit,
+`c1a3337`, whose version is 0.1.30. `npm ci` obeys the lockfile. So CI installed a core
+from a fortnight earlier and failed at **Typecheck** with dozens of missing exports —
+naming the symptom, four steps after the step that reported success. Local runs were
+green because `npm install` updates the tree without necessarily rewriting `resolved`.
+The deployments were unaffected: Vercel resolves from `package.json`, which is how
+`/api/health` reported thirty-nine migrations from a build whose lockfile pointed at
+twenty-six.
+
+Core's was a test written against the wrong engine. The exempt-roles assertion added in
+Block B hardcoded `['postgres']` — the connection role on PGlite and on Supabase, and
+not the one in CI's `postgres:16` service or the Docker development instance, both of
+which run as `ccn`. So it failed on the one engine it existed to cover.
+
+**The same sentence has now been true here twice.** The long comment above the
+`git config` step in both `ci.yml` files records the first occurrence: a plain YAML
+scalar ending in a colon meant GitHub could not parse the workflow, so for weeks every
+push reported a red run with zero jobs, and every invariant this project describes as
+"enforced in CI" was enforced on somebody's laptop. That was found, fixed and written up
+at length. A fortnight later the claim was false again by a different mechanism, and the
+write-up did not help, because what the write-up produced was a correct workflow file
+rather than anybody looking at a run.
+
+What changed: both applications assert the **installed tree** against the pinned tag
+(`tests/corePin.test.ts`), a CI step of the same shape runs before the lint and the
+typecheck so the run names the cause, and bumping the pin is now an `npm install` rather
+than an edit to `package.json`.
+
+What has not: **nobody is watching the runs.** Both failures lasted weeks and both were
+found by looking once, for something else. That is the gap, and it is not a code change.
+
+### 4.6 Two backfills that could not run, and the database that noticed
+
+Found the same afternoon, by running the suite against the Docker Postgres to confirm the
+fix above.
+
+`applyMigrations` raised *"disclosure record is immutable; only the delivery fields may
+be set"* — a sentence no test was asking for. Two migrations backfill a column on a table
+that refuses UPDATEs:
+
+- **0027** adds `disclosures.for_provider_id` and fills it from the timeline.
+  `disclosure_guard` (0018) is an allow-list of six delivery fields. The same file
+  brackets its *second* backfill in a trigger stand-down, 75 lines below the one that had
+  none.
+- **0033** adds `timeline_entries.authored_by_role` and fills it from `author`.
+  `trg_tl_append_only` is `deny_mutation()`, the oldest guard in the schema.
+
+Both passed everywhere, and the reason is the one this document keeps writing down in
+other words: **a row-level trigger on zero rows never fires.** PGlite is fresh every run.
+CI's Postgres service is fresh every run. The Supabase database was fresh when the
+migrations were applied to it. The only database in this project with any history is the
+Docker development instance, and a backfill is for databases with history — so a backfill
+that only works on an empty one only works where it is not needed. What it would have
+cost is a restore from backup, a second environment from a dump, or applying 0027 a week
+late.
+
+`CCN-core: tests/migrationBackfills.test.ts` reads the guarded tables out of `pg_trigger`
+and refuses the next one. On its first run it flagged a third statement, 0014's
+`UPDATE testimonials`, which is not a backfill at all but the body of
+`unpublish_on_revoked_consent` — so function bodies are stripped, `DO $$ … $$` is not,
+and that distinction is itself asserted.
+
+Two more fixtures were loose in the same way and only a real Postgres said so: core's
+"counts for the caller, not for the owner" borrowed an arbitrary other household with an
+unordered `LIMIT 1` and sometimes got one that owned drift of its own, and the console's
+unlogged-referral fixture borrowed an arbitrary disclosure off the case and tripped core
+0028's "a disclosure belongs to its own case" gate. Both write their own fixtures now.
+Three tests in this programme have failed because a `LIMIT 1` with no `ORDER BY` returned
+a different row on a different engine.
 
 ### 4.3 The trap that has now been hit nine times
 

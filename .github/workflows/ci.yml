@@ -62,6 +62,37 @@ jobs:
           git config --global url."https://github.com/".insteadOf git@github.com:
 
       - run: npm ci
+      # EVERY RUN IN THIS REPOSITORY WAS RED FROM 17 NOVEMBER TO 2 DECEMBER, and the
+      # reason was one line in package-lock.json.
+      #
+      # `package.json` was bumped through nine core releases. The lockfile's `resolved`
+      # field kept naming the 17 November commit, whose version is 0.1.30, and `npm ci`
+      # obeys the lockfile. So CI installed a core from a fortnight earlier, every run
+      # failed at Typecheck with dozens of missing exports, and the failure named the
+      # symptom rather than the cause. Local runs were green because `npm install` had
+      # updated the tree at some point without rewriting `resolved`.
+      #
+      # This runs BEFORE the lint and the typecheck so the run says what is wrong.
+      # `tests/corePin.test.ts` asserts the same thing, and would have done so four
+      # steps later, after the step that was already failing.
+      - name: The installed core is the pinned core
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+            const spec = read("apps/registry/package.json").dependencies["@h-hallows/core"];
+            const want = /#v(\d+\.\d+\.\d+)$/.exec(spec || "");
+            if (!want) { console.error("core is not pinned to a version tag: " + spec); process.exit(1); }
+            const got = read("node_modules/@h-hallows/core/package.json").version;
+            if (got !== want[1]) {
+              console.error("package.json pins core v" + want[1] + " and npm ci installed " + got + ".");
+              console.error("package-lock.json resolves a COMMIT, not a tag. Re-resolve it:");
+              console.error("  npm install \"github:h-hallows/CCN-core#v" + want[1] + "\" --workspace=@h-hallows/registry");
+              console.error("and commit the lockfile.");
+              process.exit(1);
+            }
+            console.log("ok: core v" + got + ", as pinned");
+          '
 
       # I9, and the I1/I2/I7/I8 forbidden identifiers. Fails the build.
       - name: Copy lint

@@ -302,8 +302,32 @@ describe('an entry that was never made', () => {
    */
   async function unloggedReferral(): Promise<string> {
     const { caseId, providerId } = await referableNursingCase();
+    /*
+     * ITS OWN DISCLOSURE, FOR THIS PROVIDER. This borrowed one — `SELECT id FROM
+     * disclosures WHERE case_id = $1 LIMIT 1`, no ORDER BY — which was green on PGlite
+     * and raised "referral cites a disclosure recorded for a different provider"
+     * against a real Postgres: core 0028's gate working, on a fixture that did not mean
+     * to test it. A case carries one disclosure per referral and a bench puts two or
+     * three providers forward, so several disclosures on one case is the normal state
+     * and which one comes back first is the planner's business.
+     *
+     * Narrowing the borrow to `for_provider_id = $2` was the next wrong answer: the
+     * seeded case this fixture picks has no disclosure for the provider it picks, so
+     * the query returned nothing at all. A fixture that needs a disclosure for a pair
+     * should write one, which is what core's own `insertReferral` does.
+     */
+    const timelineId = (await one<{ id: string }>(
+      `INSERT INTO timeline_entries (case_id, type, author, body, provider_id)
+       VALUES ($1, 'disclosure', 'test', 'Spoken disclosure given (test fixture).', $2)
+       RETURNING id`, [caseId, providerId])).id;
     const disclosureId = (await one<{ id: string }>(
-      `SELECT id FROM disclosures WHERE case_id = $1 LIMIT 1`, [caseId])).id;
+      `INSERT INTO disclosures
+         (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on,
+          for_provider_id, nurse_disclosure_sent_on, nurse_disclosure_method)
+       VALUES ($1, $2, 'test fixture', 'test', 'phone',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date + 3, $3,
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 'phone')
+       RETURNING id`, [caseId, timelineId, providerId])).id;
     await db.exec(`ALTER TABLE referrals DISABLE TRIGGER trg_assignment_logged;`);
     try {
       const row = await one<{ id: string }>(

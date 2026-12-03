@@ -40,10 +40,53 @@ their feedback lands on the case.
 | Nine-factor audit | The console's scheduling and coverage surface only | Counsel + operator |
 | A business telephone number or street address | Every public page — § 1812.533(b)(2) | Operator |
 | ~~A Postgres~~ | **Done.** Supabase, provisioned through Vercel and connected to both projects. Thirty-one migrations applied; both deployments answer `database: "ok"`. | — |
+| The § 1812.533(c) advertising-log secret — `DATABASE_URL` on CCN-external's GitHub Actions | Nothing blocks, and that is the problem. The job runs on every push to main and exits early without the secret. **Each deploy made before it exists is a day the trailing-year advertising record cannot answer for, and it cannot be backfilled** — the thing it records is that a particular page was published on a particular day. It now emits a GitHub warning annotation rather than an echo in a log nobody opens. | Operator |
+| The § 1812.533(b)(4) complaint contacts | Every nursing referral. Unfilled, deliberately: a guessed address sends a complaint nowhere while looking like it works. `COUNSEL.md` carries the Department of Consumer Affairs' published details with the page and date they were read, for someone with authority to confirm; the district attorney's is not something to supply from a search. | Counsel |
 | A mail provider — `RESEND_API_KEY` and `MAIL_FROM` | **Signing in to either application.** `MAIL_FROM` needs a verified domain, so this waits on the trading name too. | Operator, after counsel |
 | One week of tallies | Nothing technical — it decides what gets funded next | Operator |
 
 No domain purchased. No wordmark drawn.
+
+## CI was red for a fortnight, and the reason was one line in a lockfile
+
+Every run in both application repositories failed from 17 November to 2 December. Fifty-
+seven runs in CCN-external, sixty-two here, and the first green one is the commit that
+fixed it.
+
+`package.json` was bumped through nine core releases. `package-lock.json`'s `resolved`
+field kept naming the 17 November commit — `c1a3337`, whose version is 0.1.30 — and
+`npm ci` obeys the lockfile. So CI installed a core from a fortnight earlier and failed
+at **Typecheck**, with dozens of missing exports, and the failure named the symptom. The
+cause was four steps earlier in a step that reported success.
+
+Local runs stayed green because `npm install` updates the tree without necessarily
+rewriting `resolved`, so the laptop had a recent core and CI did not. The deployments
+were unaffected: Vercel resolves from `package.json`, which is why `/api/health` could
+report thirty-nine migrations from a build whose lockfile pointed at twenty-six.
+
+**This is the second time the same sentence has been true here.** The long comment above
+the `git config` step in both `ci.yml` files records the first: a plain YAML scalar
+ending in a colon meant GitHub could not parse the workflow at all, so for weeks every
+push reported a red run with zero jobs, and every invariant this project describes as
+"enforced in CI" was enforced on somebody's laptop. That was fixed. A fortnight later
+the same claim was false again by a different mechanism, and nobody looked, because the
+local suite was green and the deployment answered `ok`.
+
+Three things now:
+
+- `apps/registry/tests/corePin.test.ts` and its twin in CCN-external assert the **tree**,
+  not the text: whatever npm installed must report the version the pinned tag names. That
+  catches a stale lock, a cached git ref and a hand-edited `resolved`, because all three
+  end in the wrong directory on disk.
+- A CI step of the same shape runs **before** the lint and the typecheck, so the run says
+  "package.json pins core v0.9.0 and npm ci installed 0.1.30" instead of listing missing
+  exports.
+- Bumping the pin is `npm install "github:h-hallows/CCN-core#vX.Y.Z"` — the install, not
+  an edit to `package.json` — because the edit alone is what produced this.
+
+What is still owed: **nobody is watching the runs.** Both of the failures above lasted
+weeks and were found by looking, once, for something else. A red `main` ought to reach
+whoever is working, and no mechanism does that today.
 
 ## Owed to this repository
 
@@ -160,6 +203,33 @@ the provider's existence; "above nothing, at most 1000" lives in the zod schema 
 rate. Either a `> 0` floor in the module or a column CHECK in core — the latter is the
 one that holds for every caller. Worth weighing against the I5 and § 1812.530-531
 reasoning that nothing here sets, suggests or caps a rate: a floor at zero is not a cap.
+
+## Repository visibility — a decision, with an order
+
+All three repositories are public. No secrets, a fictional seed, both destructive
+commands guarded; that part is clean. The exposure is the **migration history**, which
+narrates which statutory factors were understood and when, alongside the row-level
+security policy text — a reader can see exactly which gates were added late and what
+each one was found to be missing. The remediation commit messages in this programme are
+more candid still.
+
+The recommendation is to make all three private before counsel's answers land. **The
+order matters, and getting it wrong takes both sites down:**
+
+1. CCN-Registry and CCN-external flip free. Neither is a dependency of anything.
+2. CCN-core cannot flip first. It is a pinned git dependency installed over https with
+   no credentials — which is stated in both `ci.yml` files as the reason no token is
+   needed anywhere. Making it private breaks `npm ci` in both GitHub Actions workflows
+   and both Vercel builds, in that order, within minutes.
+3. So core needs a read-scoped token in four places first — `GITHUB_TOKEN` is not enough
+   for a cross-repository private dependency — and the `git config … insteadOf` step in
+   both workflows has to carry it. Or move core to GitHub Packages, which the comment in
+   both `ci.yml` files records as having been attempted and abandoned: the npm scope must
+   match the repository owner, and the package was never published there.
+
+Not done, because it is the user's call and it is not reversible in the sense that
+matters: a repository that has been public has been cloned, and the history goes with the
+clone.
 
 `restructure/workspaces` was merged to `main` on 2026-11-06; `main` is the workspace
 layout and the branch is gone. `vercel.json` at the repository root sets the build
