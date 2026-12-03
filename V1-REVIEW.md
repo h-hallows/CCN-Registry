@@ -286,7 +286,7 @@ off for that connection.
 | CCN-external | 783 tests, 40 routes |
 | CCN-Registry | 485 tests, 19 routes |
 | CI | every suite runs twice — in-memory PGlite and a real Postgres 16. **Red in all three repositories for a fortnight; see § 4.5.** |
-| Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true`, 39 migrations live |
+| Deployed | Supabase through Vercel; both `/api/health` endpoints answer `ok: true`, 39 migrations live (the endpoint reports the count and a fingerprint, not the names — § 4.7) |
 
 CI previously ran only against PGlite, a WASM build that has already differed in ways
 that mattered: a nested transaction that works pooled deadlocks single-connection, and a
@@ -383,6 +383,160 @@ unlogged-referral fixture borrowed an arbitrary disclosure off the case and trip
 Three tests in this programme have failed because a `LIMIT 1` with no `ORDER BY` returned
 a different row on a different engine.
 
+### 4.7 What two live walkthroughs of the deployments found
+
+Found 2 December 2026, by driving both deployed sites as a visitor rather than reading
+either repository. Nothing below came out of the source; each item was found by asking
+the deployment and then traced back to a file.
+
+**What held.** The console's authentication boundary held on every one of its twenty-one
+routes. Every protected URL returned an opaque 3xx to `/login` with no body — no partial
+render, no flash of layout, none of the five navigation badge counts — checked both by
+the landed URL and by a manual-redirect fetch that reported no body at all. `/documents/
+not-a-uuid` is refused before the lookup, so a malformed id never reaches the database.
+On the public platform the portal, provider and partner surfaces all 307, an invite token
+goes to `/login?error=invite`, `/portal-file/...` answers 401 with `noindex`, and the
+unguarded API verbs answer 405 with empty bodies. No stack trace, no framework debug
+output, no database message, no operator content anywhere on either host.
+
+**`/api/health` was publishing the schema, and some of this project's own defects.**
+Thirty-nine migration filenames, to anybody, unauthenticated. The route's comment called
+itself "deliberately thin — driver, reachability, and which migrations are applied", and
+the third of those is not thin here, because the filenames in this project are English
+sentences. `0015_documents.sql` and `0034_the_door_code_travels_with_live_work.sql` name
+the data; `0003_rls.sql` and `0012_partner_portal.sql` name the authorization model; and
+`0013_close_write_to_read_escalation.sql`,
+`0030_an_ineligible_provider_cannot_reach_a_bench.sql` and
+`0036_the_gate_claimed_to_fail_closed.sql` name defects this codebase has shipped, which
+is a list of the classes of bug worth trying against it. Writing a migration name as a
+sentence is a good habit that turned the one public endpoint into a reading list.
+
+It now returns a count and a twelve-character fingerprint over the names, so two
+deployments can be compared without either of them describing its schema.
+`tests/health.test.ts` asserts the shape of the public body — no filename, no
+configuration key, nothing about any person — with the planted cases that make those
+negative assertions mean something. The same route also returned `connectionVariables`,
+the whole environment presence map, on any database failure: names and booleans, never
+values, every name already public in this repository, which is why it looked harmless.
+It meant the first outage would publish the deployment's configuration surface at the
+moment nobody was watching. It is logged now. A `ConfigError` still names in the body the
+one variable that is actually wrong, because that is a fact about the error rather than
+an inventory.
+
+**The login page announced its own breakage to anybody who asked for it.**
+`/login?error=mail` rendered "this deployment has no mail provider configured" and named
+`RESEND_API_KEY` and `MAIL_FROM`. Nothing checked whether it was true: the banner was
+driven entirely by the query string, so any passer-by could make the console say it was
+broken and how. It now asks `mailConfigured()`. `?sent=1` and `?error=link` stay
+query-driven, which is correct — they are facts about the request that was redirected
+here, and that is the only kind of thing a query string can honestly carry. The rule is
+that distinction, not the parameter.
+
+**The public platform printed its own environment variable names to households.**
+`/pricing` and `/privacy` both mark the facts nobody has decided yet, which is right and
+argued at length in `lib/feeSchedule.ts` — an invented percentage is a price quoted by a
+deployment default. Each placeholder also named the variable that fills it, on the stated
+reasoning that "anybody looking at the deployment knows what to do". That reasoning is
+about a deployer, and these are the two most public pages on the site: a household
+looking for the fee § 1812.527 requires us to post read `NEXT_PUBLIC_FEE_PCT`, and a
+Californian exercising a right to see what is held about them was given
+`NEXT_PUBLIC_PRIVACY_REQUESTS` as the address to send it to. The names were never secret
+— the repository is public — so this is about audience, not confidentiality. The pages
+still say what is missing and who may decide it; the names moved to `/api/health`, which
+exists to report deployment facts. `CCN-external: tests/configurationNames.test.ts`
+enforces it across everything that renders, catching both the literal and the shape that
+actually got through: the name was a field on a data object, so grepping for
+`NEXT_PUBLIC_` found nothing on either page.
+
+**The console's authentication boundary is opt-in and had no backstop.** There is no
+`middleware.ts` anywhere in the repository. Each of the nineteen pages under `app/(app)/`
+and the two file-serving route handlers calls `requireOperator()` itself, and the layout
+calls it again. Coverage is total, which is why every route above held — and it is an
+opt-in guard, so the first page added under `(app)` that forgets the call ships
+unprotected, serves registry data to the public internet, and nothing says a word. The
+boundary would still be correct, tested and green everywhere it had been written.
+
+`tests/routeGuards.test.ts` now refuses that. Every route file is either guarded or on an
+allow-list of four public routes, each with the reason it may be public written beside
+it; the list is checked for stale entries, nothing public may import the query layer, and
+a planted case fails if the predicate stops matching. Sabotage-verified twice — a guard
+removed from the audit page, and a new unguarded page added under `(app)` — each naming
+the offending file and nothing else.
+
+**Not middleware, and deliberately.** Middleware would make the default deny, which is
+the stronger shape, and it cannot do it honestly here: sessions live in the database and
+middleware cannot reach the database, so the most it could check is that some cookie is
+present. A guard that admits anybody holding any cookie, sitting in front of pages that
+would otherwise be open, is a control that looks like the real thing — which is the
+failure this whole document is about. The test refuses the unguarded page before it
+deploys instead, and the calls stay where they are, where they also supply the audit
+context every query takes.
+
+**Two smaller things from the same sweep.** `X-Powered-By: Next.js` was returned on
+`/login`, the one page of the console the public internet sees; `poweredByHeader: false`
+is now set, and the shape is worth noting — the header block in `next.config.ts` was
+chosen and correct, and the one header nobody chose is the one that talked. And there was
+no `not-found.tsx` or `error.tsx` anywhere under `app/`, so a mistyped URL served Next's
+unstyled default on a host that otherwise carries this company's name. CCN-external had
+already been fixed for exactly this and documents it; the console had it too.
+
+**And one thing the suite could not catch.** The schema fingerprint was first written in
+`app/api/health/route.ts` and exported from there so the test could reach it. 501 tests
+passed. `tsc --noEmit` passed. `next build` refused the file outright: a route module may
+export the HTTP verbs and a short list of config fields, and nothing else. It is in
+`lib/schemaFingerprint.ts` now. The build step is in CI for this reason, and this is the
+second time in two days that the thing which caught a defect was a step somebody might
+reasonably have thought redundant.
+
+### 4.8 All three Chapter 7 documents are undeliverable, and the console cannot know it
+
+Found in the same walkthrough, by following what the public pages promise a household.
+**This one is not fixed, because the fix is a decision rather than a change.**
+
+Two `/care/<service>/<area>` pages tell the public, in terms, that the complaint contacts
+arrive before care does: "Their addresses and phone numbers are in the written notice you
+get before care starts", and "You will get that document, with the complaint contacts on
+it, before the first shift." The second is also emitted as `FAQPage` JSON-LD.
+
+In `CCN-external/content/statutory/`, `complaint-contacts.ts` has an empty address and
+telephone for both the District Attorney and the Department of Consumer Affairs, so
+`contactsComplete()` is false and its status derives to `unfilled`.
+`nurses-registry-disclosure.ts` and `provider-notice.ts` are both `status: 'draft'`,
+pending counsel questions 8 and 19. `isDeliverable` refuses all three. So of the five
+Chapter 7 texts, the two verbatim § 1812.5095(f) ones are deliverable and **the three
+that § 1812.533(b)(4) and § 1812.5095(d) require are not**: a nursing household today
+gets neither the residence disclosure nor the complaint contacts, and a provider gets no
+notice. The portal degrades honestly — it says the wording is with the lawyers and names
+the citation, which is the right way to be absent — but the public pages promise the
+document, and the promise is the statute's rather than marketing's, so softening the copy
+would be the wrong repair.
+
+**The structural half is worse than the unfilled half.** Deliverability is defined in
+CCN-external, in `content/statutory/types.ts`. The record that a disclosure was given is
+written by the console, in `CCN-Registry: lib/domain/referral.ts`, inside the referral
+transaction. Core holds `STATUTORY_VERSIONS` — the version numbers, deliberately, with a
+comment explaining that the console has no copy of the texts and needs the numbers — and
+it holds no status. So **the console cannot ask whether the document it is recording as
+delivered is one the platform would render.** Nothing connects the two, and a referral can
+be logged against a disclosure whose only renderer refuses to show it. That is this
+project's signature failure in a new place: the gate on `cases → active`
+(`assert_nurse_disclosure`, armed by migration 0027 after years of being wired to
+nothing) is correct, tested and reachable, and it checks that a row says delivered rather
+than that anything could have been delivered.
+
+**The decision, which is not mine.** Either a referral must be refused while a required
+Chapter 7 text is undeliverable — in which case nursing referrals stop until counsel
+returns, and the gate belongs in core beside the versions, for exactly the reason the
+versions are there — or recording delivery is the operator's attestation that they handed
+over something on paper, in which case the system should say so explicitly and stop
+implying the portal is the channel. The first stops the business and is the safer reading
+of §§ 1812.5095(d) and 1812.533(b)(4). The second is defensible and needs the attestation
+to be real: a field the operator fills, not a flag derived from a row that exists.
+
+Counsel questions 8 and 19 are already open on the wording. This adds the question of
+what the software should do in the meantime, which is a question for the operator and not
+for counsel, and it is the top item in § 6 for that reason.
+
 ### 4.3 The trap that has now been hit nine times
 
 A test that reads source code finds the comment explaining the rule and reads it as the
@@ -426,6 +580,13 @@ are different work.
 
 ## 6. Outstanding, in order
 
+0. **Operator, not counsel: what should the software do while the three Chapter 7 texts
+   are undeliverable?** Refuse the referral, or record an explicit operator attestation
+   that the document was handed over on paper. Today it does neither: the console records
+   delivery of a document the platform refuses to render, and cannot discover that,
+   because status lives in CCN-external and the row is written by CCN-Registry with only
+   core's version numbers in between. See § 4.8 — this is the item that decides whether
+   item 1 blocks referrals in software or only on paper.
 1. Counsel: approve the two draft texts and supply the complaint contacts. **Blocks all
    referrals.**
 2. Counsel: the trading name. Blocks all marketing.

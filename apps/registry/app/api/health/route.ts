@@ -7,15 +7,32 @@
  * breaks sign-in, so an authenticated health check could never report the problem it
  * exists to report.
  *
- * It is therefore deliberately thin. Driver, reachability, and which migrations are
- * applied. No connection string, no credentials, no record counts, nothing about any
+ * It is therefore deliberately thin. Driver, reachability, and whether the schema is
+ * current. No connection string, no credentials, no record counts, nothing about any
  * household or provider.
+ *
+ * AND NO MIGRATION FILENAMES, which it returned until 2 December 2026. The promise above
+ * said "deliberately thin" and the third item used to be the applied list in full —
+ * thirty-nine names, to anybody, unauthenticated. The filenames in this project are
+ * English sentences, so that list was a schema description and a security history:
+ * `0015_documents.sql` and `0034_the_door_code_travels_with_live_work.sql` name the data,
+ * `0003_rls.sql` and `0012_partner_portal.sql` name the authorization model, and
+ * `0013_close_write_to_read_escalation.sql`, `0030_an_ineligible_provider_cannot_reach_a_bench.sql`
+ * and `0036_the_gate_claimed_to_fail_closed.sql` name defects this codebase has shipped
+ * and where the next one is likely to be. Writing a filename as a sentence is a good
+ * habit that turned the one public endpoint into a reading list for an attacker.
+ *
+ * Counts and a fingerprint answer the question the route exists to answer — is this
+ * deployment's schema the one this build expects, and if not how far behind — without
+ * naming anything. Two deployments agree if their fingerprints match. An operator who
+ * needs the names has the repository, `npm run db:migrate`, and a session.
  *
  * Nothing in here may throw. A health route that 500s tells you only that something is
  * wrong, which is what you already knew.
  */
 import { getDb } from '@h-hallows/core/db';
 import { ConfigError, describeEnvPresence } from '@h-hallows/core/env';
+import { fingerprint } from '@/lib/schemaFingerprint';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,11 +41,16 @@ interface Health {
   database: 'ok' | 'unreachable' | 'not_configured';
   driver?: 'postgres' | 'pglite';
   schema?: 'applied' | 'pending' | 'absent' | 'unknown';
-  appliedMigrations?: string[];
-  pendingMigrations?: string[];
+  /** How many migrations the database has, not which. */
+  appliedCount?: number;
+  /** How many this build expects that the database does not have. */
+  pendingCount?: number;
+  /**
+   * Twelve hex characters over the applied names, so that two deployments can be
+   * compared for schema equality without either of them publishing a schema.
+   */
+  schemaFingerprint?: string;
   detail?: string;
-  /** Variable names only, never values. See describeEnvPresence. */
-  connectionVariables?: Record<string, boolean>;
 }
 
 /**
@@ -82,8 +104,9 @@ export async function GET(): Promise<Response> {
         database: 'ok',
         driver: handle.driver,
         schema: unknown ? 'unknown' : pending.length === 0 ? 'applied' : 'pending',
-        appliedMigrations: applied,
-        ...(pending.length > 0 ? { pendingMigrations: pending } : {}),
+        appliedCount: applied.length,
+        schemaFingerprint: fingerprint(applied),
+        ...(pending.length > 0 ? { pendingCount: pending.length } : {}),
         ...(unknown
           ? { detail: 'Connected, but this build cannot read its own migration list.' }
           : pending.length > 0
@@ -93,10 +116,22 @@ export async function GET(): Promise<Response> {
     }
   } catch (err) {
     const configProblem = err instanceof ConfigError;
+    /*
+     * THE PRESENCE MAP IS LOGGED, NOT RETURNED. It is names and booleans, never values,
+     * and every name is already public in this repository — which is why it was in the
+     * response, and why that looked harmless. It is not: it meant the first database
+     * outage would turn this endpoint into a list of the deployment's whole
+     * configuration surface, to anybody who asked, at the moment the deployment was
+     * least watched. A ConfigError's own message names the ONE variable that is wrong,
+     * which is what a deployer needs and is a fact about this error rather than an
+     * inventory. The server log is where the rest belongs; whoever can read it is
+     * already inside.
+     */
+    console.error('[health] connection variables present:',
+      describeEnvPresence(process.env));
     body = {
       ok: false,
       database: configProblem ? 'not_configured' : 'unreachable',
-      connectionVariables: describeEnvPresence(process.env),
       // A ConfigError is written for a human and names no secret. Any other error could
       // carry a host or a credential, so it is logged rather than returned.
       detail: configProblem

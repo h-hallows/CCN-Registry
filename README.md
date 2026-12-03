@@ -168,8 +168,13 @@ Then:
 3. Run `scripts/sql/app-role.sql` in the Supabase SQL editor, as the role that runs
    migrations, and point `DATABASE_URL` at the role it creates. Leave `DIRECT_URL` on the
    owner. See below for why this step is not optional.
-4. Check `/api/health`. It reports driver, reachability and pending migrations, needs no
-   sign-in, and returns nothing about any household or provider.
+4. Check `/api/health`. It reports the driver, reachability, whether the schema is
+   current, how many migrations are applied and a twelve-character fingerprint over
+   their names. It needs no sign-in, and returns nothing about any household or
+   provider, no migration filenames and no configuration keys — it published the full
+   list of filenames until 2 December 2026, which in this repository is a readable
+   description of the schema and of several defects it has fixed. Two deployments agree
+   if their fingerprints match.
 
 If step 2 fails on `CREATE TRIGGER`, the migration is going through the transaction
 pooler. `resolveMigrationConfig` refuses that case with a message naming the host — set

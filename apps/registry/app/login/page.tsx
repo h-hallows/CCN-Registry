@@ -10,6 +10,32 @@ export default async function LoginPage({
   if (existing) redirect('/today');
   const params = await searchParams;
 
+  /*
+   * THE BANNER IS DRIVEN BY THE DEPLOYMENT, NOT BY THE QUERY STRING.
+   *
+   * `?error=mail` used to be enough on its own to render "this deployment has no mail
+   * provider configured", naming the two variables to set. Nothing checked whether that
+   * was true, so any passer-by could visit `/login?error=mail` and have the console
+   * announce to them that it was broken and how. A banner that states a fact about the
+   * deployment has to ask the deployment: `mailConfigured()` is the same call the action
+   * below makes before it does anything else.
+   *
+   * `?sent=1` and `?error=link` stay query-driven and that is correct — they are facts
+   * about the request that was just redirected here, which is the only thing a query
+   * string can honestly carry. The rule is the distinction, not the parameter: a claim
+   * about how this deployment is configured is never a claim a visitor may make on its
+   * behalf.
+   *
+   * WHERE THE VARIABLE NAMES WENT, AND NOT INTO A LOG LINE. The first version of this
+   * fix moved them to `console.error`, which is the usual answer and is refused here:
+   * `tests/noSecretsInLogs.test.ts` allows this page NO console call of any kind. Not
+   * because of what that line would have printed, but because the sign-in link passes
+   * through this file, and a page that logs is a page where the next log statement
+   * prints the wrong variable. The missing step is already written down in LAUNCH.md,
+   * which the banner names instead.
+   */
+  const mailIsDown = params.error === 'mail' && !mailConfigured();
+
   async function sendLink(formData: FormData) {
     'use server';
 
@@ -55,15 +81,15 @@ export default async function LoginPage({
           Internal operations tool. Sign in with the operator address on file.
         </p>
 
-        {params.error === 'mail' ? (
+        {mailIsDown ? (
           <p
             className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
             style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
           >
-            Signing in is unavailable: this deployment has no mail provider configured, so
-            a link cannot be sent. Set <code>RESEND_API_KEY</code> and{' '}
-            <code>MAIL_FROM</code>. Sign-in links are deliberately never written to the
-            server log.
+            Signing in is unavailable: this console cannot send mail yet, so a link
+            cannot be issued. Whoever set up this deployment has one more step to
+            finish, and <code>LAUNCH.md</code> lists it. Sign-in links are deliberately
+            never written to the server log, so there is nowhere else one could appear.
           </p>
         ) : null}
 

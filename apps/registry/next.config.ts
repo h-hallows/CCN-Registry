@@ -2,6 +2,14 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   typescript: { ignoreBuildErrors: false },
+  /*
+   * `X-Powered-By: Next.js` was being returned to anybody who asked, including on
+   * /login, which is the one page of this console the public internet can see. It names
+   * the framework and therefore the advisory list worth trying. The rest of the header
+   * block below was deliberate and this default was not — which is the usual shape:
+   * headers that were chosen are right, and the one nobody chose is the one that talks.
+   */
+  poweredByHeader: false,
   /**
    * Both database drivers load native or WASM assets at runtime and must not be bundled:
    * webpack's browser `fs` shim is what they get otherwise, and PGlite then fails to open
