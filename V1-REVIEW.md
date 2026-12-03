@@ -434,7 +434,7 @@ that distinction, not the parameter.
 
 **The public platform printed its own environment variable names to households.**
 `/pricing` and `/privacy` both mark the facts nobody has decided yet, which is right and
-argued at length in `lib/feeSchedule.ts` — an invented percentage is a price quoted by a
+argued at length in `CCN-external/lib/feeSchedule.ts` — an invented percentage is a price quoted by a
 deployment default. Each placeholder also named the variable that fills it, on the stated
 reasoning that "anybody looking at the deployment knows what to do". That reasoning is
 about a deployer, and these are the two most public pages on the site: a household
@@ -512,7 +512,7 @@ document, and the promise is the statute's rather than marketing's, so softening
 would be the wrong repair.
 
 **The structural half is worse than the unfilled half.** Deliverability is defined in
-CCN-external, in `content/statutory/types.ts`. The record that a disclosure was given is
+CCN-external, in `CCN-external/content/statutory/types.ts`. The record that a disclosure was given is
 written by the console, in `CCN-Registry: lib/domain/referral.ts`, inside the referral
 transaction. Core holds `STATUTORY_VERSIONS` — the version numbers, deliberately, with a
 comment explaining that the console has no copy of the texts and needs the numbers — and

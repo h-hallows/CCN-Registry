@@ -125,7 +125,7 @@ than merely live.
 | The two figures on `/pricing`: `NEXT_PUBLIC_FEE_PCT` and `NEXT_PUBLIC_FEE_TERMS`, from the schedule actually posted in the console. § 1812.527 expects a registry to post it. | Operator |
 | The five commitments on `/privacy`: retention, requests, contact, sale, processors. Unset, each prints as a marked placeholder naming who owes it. | Operator, on advice |
 | The § 1812.533(b)(4) complaint contacts document, which is empty. | Operator |
-| **Rows in `rate_ranges`.** The table is readable and has none, so `/pricing` says "no ranges are posted at the moment" and all ten crossed pages say "call us for current ranges" — which, with no telephone set either, leaves a visitor unable to learn a single number by any route. Posted from the console; `lib/rates.ts` refuses a rate typed into a page, deliberately. | Operator |
+| **Rows in `rate_ranges`.** The table is readable and has none, so `/pricing` says "no ranges are posted at the moment" and all ten crossed pages say "call us for current ranges" — which, with no telephone set either, leaves a visitor unable to learn a single number by any route. Posted from the console; `CCN-external/lib/rates.ts` refuses a rate typed into a page, deliberately. | Operator |
 
 Until the name and the two texts clear, the honest launch is: the site live and not
 indexed, the console in use for intake and screening, and no referral made. Everything
