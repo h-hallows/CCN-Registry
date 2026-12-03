@@ -18,7 +18,13 @@ What this means concretely in this repo:
 - The **Today screen ships seven buckets, not eight.** The "coverage gaps in the next
   7 days" bucket from § 5 is omitted. `lib/domain/buckets.ts` documents the gap at the
   point where it would slot in. Nothing in this console reads the table at all.
-- No gap-filling, substitute-suggestion, or roster workflow exists anywhere.
+- **Nothing in either application attaches a provider to a date.** `coverage_gaps`
+  carries `on_date`, `block` and `resolved_provider_id`, and nothing writes it;
+  `cases.schedule` carries the case's own `Day:BLOCK` vocabulary, and nothing writes
+  that either. Naming who covers Tuesday is the coordination, and that is the part that
+  does not exist. A *standing* register of who stands behind the primary does exist and
+  this console writes it — see below, because the sentence that used to sit on this line
+  denied it.
 
 ### What this said until 16 November 2026, and why it was wrong
 
@@ -43,6 +49,42 @@ The claim is now split in two, because the halves are not equally serious:
   anticipates as the permitted end state.** It arrived early and undocumented, which is
   a governance failure rather than a compliance one, and today it displays nothing to
   anybody.
+
+### What this said until 2 December 2026, and why it was wrong too
+
+> No gap-filling, substitute-suggestion, or roster workflow exists anywhere.
+
+A register of who stands behind the primary on a case is a roster by any ordinary
+reading of the word. `cases.alternate_provider_ids` has been in the schema since
+migration 0001 with `-- target 2` written on the column; `/today` devotes a section to
+every live case holding fewer than two *eligible* alternates; `lib/queries/alternates.ts`
+writes the column from the case screen; and `CCN-external` reads those names to the
+household on `/portal/schedule` under § 4.1. So the console records cover and the family
+is told who it is.
+
+The pattern is the one this section keeps producing: **a claim about the whole surface,
+checked against one table.** The two bullets above this sentence are both about
+`coverage_gaps`, both are true, and the sentence generalised from them to "anywhere"
+without looking anywhere else — including at a column the same migration created.
+
+And `tests/deferral.test.ts` asserted that generalisation *by asserting the sentence was
+present in this file*. That passes for exactly as long as nobody edits the prose, which
+is the failure mode the November correction was written to retire, reintroduced three
+bullets higher up in the same commit. The gate is now three columns read out of the
+source: no writer of `coverage_gaps`, no writer of `cases.schedule`, and exactly one
+writer of `alternate_provider_ids` — `lib/queries/alternates.ts`, which is the one that
+re-runs `screenCase` inside its own transaction, so nobody can be recorded as cover who
+could not lawfully have been referred. A sentence may be rewritten whenever it is wrong;
+the columns cannot.
+
+**Where the line is drawn, and why here.** A published bench already shows a household
+several candidates' names before any referral exists, so a durable list of who could
+cover is the same act with a longer shelf life, and § 1812.529 governs the referral
+rather than the shortlist. What changes character is the date: a record that this
+household's Tuesday is uncovered and that this nurse will take it is a timestamped
+written record of the registry coordinating the work, which is the activity § 1812.5095(b)(5)
+and § 687.2(e) constrain. That is why the gate is on the dated columns and not on the
+standing one.
 
 **One thing for counsel rather than for code.** The portal copy around those rows reads
 *"we're arranging cover"* and *"we flag these as soon as we know, rather than when we

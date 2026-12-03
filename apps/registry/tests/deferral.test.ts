@@ -105,9 +105,78 @@ describe('the deferral document says what is true', () => {
     expect(doc).toMatch(/portal\/schedule/);
   });
 
+  it('no longer claims no roster exists anywhere', () => {
+    /*
+     * The second sentence to go. It was asserted here by PRESENCE — the test read
+     * `DEFERRED.md` and required those words to be in it — so the gate held the prose
+     * still rather than holding the surface, and the prose was false: this console
+     * writes `cases.alternate_provider_ids` and the household reads the names. Asserted
+     * by absence now, for the same reason as the sentence above it.
+     */
+    const doc = readFileSync(join(REPO, 'DEFERRED.md'), 'utf8');
+    const stale = doc.split('### What this said until')[0]!;
+    expect(stale).not.toMatch(/No gap-filling, substitute-suggestion, or roster workflow/);
+  });
+
   it('still blocks the surface rather than quietly reclassifying it as shipped', () => {
     const doc = readFileSync(join(REPO, 'DEFERRED.md'), 'utf8');
     expect(doc).toMatch(/Blocked by the nine-factor audit/);
-    expect(doc).toMatch(/No gap-filling, substitute-suggestion, or roster workflow/);
+    // The columns the gate below is about, named where a reader will look for them.
+    expect(doc).toMatch(/coverage_gaps/);
+    expect(doc).toMatch(/cases\.schedule/);
+    expect(doc).toMatch(/alternate_provider_ids/);
+  });
+});
+
+/**
+ * What the amended document claims, read out of the source instead.
+ *
+ * The claim is no longer "no roster exists" — one does, and this console writes it. It
+ * is that nothing attaches a provider to a DATE, which is where a record of who could
+ * cover turns into a record of the registry arranging cover.
+ */
+describe('nothing attaches a provider to a date', () => {
+  /** The assignment list of every `UPDATE cases` / `INSERT INTO cases` in a file. */
+  function caseWriteTargets(text: string): string[] {
+    const out: string[] = [];
+    for (const m of text.matchAll(/UPDATE\s+cases\b([\s\S]*?)(?:\bWHERE\b|`|')/gi)) {
+      out.push(m[1]!);
+    }
+    for (const m of text.matchAll(/INSERT\s+INTO\s+cases\s*\(([\s\S]*?)\)/gi)) {
+      out.push(m[1]!);
+    }
+    return out;
+  }
+
+  function writersOf(column: RegExp): string[] {
+    return consoleSources()
+      .filter((f) => caseWriteTargets(code(f)).some((frag) => column.test(frag)))
+      .map((f) => f.replace(APP + '/', ''));
+  }
+
+  it('writes cases.schedule from nowhere', () => {
+    /*
+     * The dated half of the case row. `match.ts`, `cases.ts` and the two case screens
+     * read it and the availability hard filter consumes it, which is why it cannot
+     * simply be dropped — `CORE src/domain/match.ts` skips that filter on an empty
+     * array, so the column being unwritten is also why the filter is inert on every
+     * console-originated case. Writing it would fix the filter and build the roster in
+     * the same commit, and only one of those is unblocked.
+     */
+    expect(
+      writersOf(/\bschedule\b/),
+      'Day:BLOCK on a case is the schedule the § 0.5 item 2 audit blocks. '
+      + 'See /DEFERRED.md.',
+    ).toEqual([]);
+  });
+
+  it('records a standing cover register from exactly one module, named here', () => {
+    /*
+     * Not "at most one". `recordAlternates` re-runs `screenCase` inside its own
+     * transaction and refuses a name the match screen would have excluded — so a
+     * second writer is not a duplicate, it is cover recorded for somebody who could
+     * not have been referred, on the column the household reads.
+     */
+    expect(writersOf(/\balternate_provider_ids\b/)).toEqual(['lib/queries/alternates.ts']);
   });
 });
