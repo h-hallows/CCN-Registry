@@ -227,9 +227,19 @@ order matters, and getting it wrong takes both sites down:**
    both `ci.yml` files records as having been attempted and abandoned: the npm scope must
    match the repository owner, and the package was never published there.
 
-Not done, because it is the user's call and it is not reversible in the sense that
-matters: a repository that has been public has been cloned, and the history goes with the
-clone.
+**Decided 2 December 2026: all three stay public for now, to be made private later.**
+Recorded here rather than left as a standing recommendation, so the next reader does not
+re-raise it as an open question — and so the steps above are the plan when it happens
+rather than something to work out then.
+
+Two things follow from the decision while it holds:
+
+- Commit messages are part of the exposure, not just the code. This programme's are
+  candid about which gates did not bind and for how long, which is the right way to write
+  them and is readable by anyone.
+- Going private is not a retraction. A repository that has been public has been cloned,
+  and the history goes with the clone — so the decision to flip later is about what is
+  published from then on, not about what has already been read.
 
 `restructure/workspaces` was merged to `main` on 2026-11-06; `main` is the workspace
 layout and the branch is gone. `vercel.json` at the repository root sets the build
