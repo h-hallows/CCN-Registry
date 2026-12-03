@@ -116,6 +116,11 @@ describe('every variable the console reads is written down somewhere', () => {
     PGLITE_DIR: "internal: tests/setup.ts points it at memory:// and the app's own "
       + 'fallback owns the on-disk case. An operator never sets it.',
     VERCEL_PROJECT_PRODUCTION_URL: 'injected by the host',
+    NODE_EXTRA_CA_CERTS: 'scripts/operator-link.mjs sets it to the Supabase root CA '
+      + 'shipped in this repository before it spawns its child, because the pooler is '
+      + 'signed by an authority Node has never heard of and the alternative going '
+      + 'around is sslmode=no-verify. An operator only sets it to override that, and '
+      + 'the script leaves an existing value alone.',
   };
 
   function envNamesUnder(dirs: string[]): Map<string, string[]> {
