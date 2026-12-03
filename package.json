@@ -23,7 +23,8 @@
     "db:migrate": "npm run db:migrate --workspace=@h-hallows/registry",
     "db:reset": "npm run db:reset --workspace=@h-hallows/registry",
     "db:seed": "npm run db:seed --workspace=@h-hallows/registry",
-    "operator:link": "node scripts/operator-link.mjs"
+    "operator:link": "node scripts/operator-link.mjs",
+    "operator:who": "node scripts/operator-who.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

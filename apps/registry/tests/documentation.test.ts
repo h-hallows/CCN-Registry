@@ -116,6 +116,10 @@ describe('every variable the console reads is written down somewhere', () => {
     PGLITE_DIR: "internal: tests/setup.ts points it at memory:// and the app's own "
       + 'fallback owns the on-disk case. An operator never sets it.',
     VERCEL_PROJECT_PRODUCTION_URL: 'injected by the host',
+    POSTGRES_URL: 'the name Vercel gives the connection string for a marketplace '
+      + 'Postgres, so it arrives in .env.supabase rather than being typed. '
+      + "scripts/console-env.mjs reads it as a candidate alongside DATABASE_URL; core's "
+      + 'own env resolution already accepts it. An operator sets DATABASE_URL.',
     NODE_EXTRA_CA_CERTS: 'scripts/operator-link.mjs sets it to the Supabase root CA '
       + 'shipped in this repository before it spawns its child, because the pooler is '
       + 'signed by an authority Node has never heard of and the alternative going '
