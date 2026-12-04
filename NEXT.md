@@ -191,17 +191,36 @@ Both applications connect as `postgres`, which on the deployed Supabase database
 `CCN-core: tests/rls.test.ts` now asserts the state so it cannot drift quietly.
 
 What this needs, in order: a role that is neither superuser nor BYPASSRLS; the GRANTs the
-console actually uses, which are a superset of `ccn_app`'s and include DELETE on
-`sessions`; `DATABASE_URL` pointed at it; and then the 112 `getDb()` call sites in this
-app wrapped in `withRole(handle, 'operator', operatorClaims(), …)`, which core 0.3.0
-exists to make possible. The ordering matters: pointing `DATABASE_URL` at a constrained
-role before the wrappers are in place means the console reads nothing, and after them
-means it reads what the policies allow. Both are verifiable against the live console in
-one sitting, and neither should be guessed at.
+console actually uses; `DATABASE_URL` pointed at it; and the 112 `getDb()` call sites in
+this app wrapped so they drop to it. The ordering matters: pointing `DATABASE_URL` at a
+constrained role before the wrappers are in place means the console reads nothing, and
+after them means it reads what the policies allow. Both are verifiable against the live
+console in one sitting, and neither should be guessed at.
+
+**The role is done — `ccn_console`, core migration 0040, released as v0.12.0.** No
+superuser, no BYPASSRLS, NOLOGIN, SELECT/INSERT/UPDATE on every table, DELETE on
+`sessions` alone, no TRUNCATE anywhere. `withRole(handle, 'ccn_console',
+operatorClaims(), …)` sets the operator claim and drops the Postgres role in one
+transaction, so the policies decide the rows and the GRANTs decide the tables.
+`CCN-core: tests/consoleRole.test.ts` proves it reads normally with the claim, reads
+nothing without it, and is refused DELETE on `disclosures` — sabotage-verified by giving
+it BYPASSRLS and by granting it a compliance DELETE.
+
+The wrapper note above said `withRole(handle, 'operator', …)`, and that would not have
+worked: `'operator'` sets the claim and changes no Postgres role, so the connection keeps
+`rolbypassrls` and every policy stays inert. The claim was never the missing half — the
+role was. `withRole`'s own doc comment carried the same mistake and is corrected in
+place.
+
+**Two things are deliberately NOT done, and in this order.** This repository is still
+pinned to core v0.11.0, because each app's `MIGRATION_NAMES` is what `/api/health`
+compares the deployed database against: re-pinning before 0040 is applied to Supabase
+makes both health endpoints report `schema: pending` and answer 503. So apply the
+migration, then re-pin, then wrap the call sites, then move `DATABASE_URL`.
 
 `ccn_app` cannot be that role. It has no GRANT on several tables the console writes, and
 the invariants file forbids giving it DELETE — correctly, since it is the role the public
-front door runs as.
+front door runs as. Hence a third role rather than a widened one.
 
 **`ccn_app` cannot delete a session, and revoking portal access needs to.** The role is
 created `NOLOGIN` by migration 0003 with no DELETE anywhere, which is right for the
@@ -213,10 +232,19 @@ against the Docker Postgres: under `SET LOCAL ROLE ccn_app`, `DELETE FROM sessio
 `permission denied for table sessions`. It does not bite today because the console
 connects as the owner and never drops the role — but it is what stops
 `DATABASE_URL` from being pointed at a reduced role, which is the only way row level
-security would cover the console too. `GRANT DELETE ON TABLE sessions TO ccn_app` and
-nothing else: `sessions` holds live sign-ins, not compliance. A privilege the schema
-depends on should arrive with the schema, so it belongs beside the grants in 0003 rather
-than in a hand-run script. Same file, same reasoning: `ALTER DEFAULT PRIVILEGES IN
+security would cover the console too. ~~`GRANT DELETE ON TABLE sessions TO ccn_app` and nothing else~~ — **withdrawn, and this
+is where this file was wrong.** It contradicts core `INVARIANTS.md`, which forbids DELETE
+grants to `ccn_app` outright, and the invariants file is the senior document. The
+reasoning here was sound about `sessions` holding live sign-ins rather than compliance,
+and wrong about which role should hold the privilege: `ccn_app` is what the public
+platform's unauthenticated intake path runs as, so the same statement has a different
+blast radius there than in the console. `ccn_console` (core 0040) holds that DELETE
+instead, and `ccn_app` is unchanged. The contradiction is recorded in both files rather
+than resolved in whichever direction a later reader opens first.
+
+A privilege the schema depends on should arrive with the schema, so it belongs beside the
+grants in a migration rather than in a hand-run script — that part was right, and 0040
+does it. Same file, same reasoning: `ALTER DEFAULT PRIVILEGES IN
 SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ccn_app` — 0005 grants
 `rate_limit_hits_id_seq` by name, so the next `bigserial` a migration adds is reachable
 for INSERT and fails on its sequence, on a path nobody changed.
