@@ -21,7 +21,7 @@ import { emit } from '@/lib/metrics';
 import { asISODate, civilLA, eligibility, formatISODate, writtenStatementDueOn } from '@h-hallows/core/domain';
 import {
   ASSIGNMENT_LOG_INSERT, STATUTORY_VERSIONS, assignmentBlockedReason, assignmentMissing,
-  chapter7Applies, feeBasisOf,
+  chapter7Applies, feeBasisOf, hasTextToDeliver,
 } from '@h-hallows/core/domain';
 import type { AssignmentFacts, CredentialLike } from '@h-hallows/core/domain';
 import type { ProviderType } from '@h-hallows/core/schema';
@@ -563,6 +563,117 @@ export async function markNurseDisclosureDelivered(
         nurseDisclosureMethod: method.trim(),
         caseId: before.case_id,
       },
+    }, tx);
+  });
+}
+
+/**
+ * Record that the § 1812.533(b)(4) complaint contacts reached the patient.
+ *
+ * WHAT WAS WRONG. `disclosures.complaint_contacts_sent_on` was added by migration 0004,
+ * is in 0018's allow-list of settable delivery fields, and is read by the public
+ * platform — `CCN-external/lib/documents.ts` renders the household's compliance panel
+ * as `delivered` when it is set and `due` when it is not. **Nothing in either
+ * application had ever written it.** So that panel has read "due" since the day it was
+ * built and could not have read anything else, for any household, ever. The column, the
+ * guard that permits writing it and the screen that reads it all existed; the write did
+ * not. The same shape as the two empty registers and as the nurse-disclosure flag that
+ * nothing set until core 0027.
+ *
+ * It is a SEPARATE obligation from the residence disclosure above, which is why it gets
+ * its own column, its own writer and its own line on the record. § 1812.533(b)(4) asks
+ * for both: what the registry is and is not, and where to complain about the care. One
+ * date cannot answer for two documents — that is the mistake migration 0038 corrected
+ * for `statutory_version`, where one column answered for four texts and three of four
+ * labels on the household's own screen were wrong.
+ *
+ * WHY IT REFUSES TODAY, AND WHY THAT IS NOT A JUDGMENT ABOUT DRAFTS. The contacts
+ * document's text is an empty string: nobody has supplied the District Attorney's or the
+ * Department of Consumer Affairs' address. Nobody can hand over a document that does not
+ * exist, by any channel, so there is no true record to write and `hasTextToDeliver`
+ * refuses one. That is a fact, not a legal opinion. A DRAFT is the other case and is
+ * deliberately allowed: the residence disclosure is a counsel draft, it has text, and
+ * whether to give a household an unapproved text is for the operator and their lawyer.
+ * Refusing that too would stop every nursing referral on a judgment this software is not
+ * entitled to make. Core's STATUTORY_STATUS carries the distinction and
+ * `CCN-core: tests/statutoryStatus.test.ts` pins it.
+ *
+ * Settable once, like every other delivery fact here, by `disclosure_guard`.
+ */
+export async function markComplaintContactsDelivered(
+  ctx: AuditContext,
+  disclosureId: string,
+  deliveredOn: string,
+  actor: string,
+): Promise<void> {
+  /*
+   * Checked before the row is read, and therefore before a transaction is opened. The
+   * answer does not depend on the row: it is the same for every disclosure in the
+   * system, because it is a fact about the document rather than about this delivery.
+   */
+  if (!hasTextToDeliver('complaints')) {
+    throw new ReferralError(
+      'The § 1812.533(b)(4) complaint contacts have no text yet — the District '
+      + "Attorney's and the Department of Consumer Affairs' details have not been "
+      + 'supplied — so the notice does not exist to be given. Recording a delivery '
+      + 'would put a statement in the compliance record that nobody could have made.',
+    );
+  }
+
+  const handle = await getDb();
+  await handle.transaction(async (tx) => {
+    const [before] = await tx.query<{
+      case_id: string; required: boolean; sent_on: string | Date | null; full_name: string;
+    }>(
+      `SELECT d.case_id, d.nurse_disclosure_required AS required,
+              d.complaint_contacts_sent_on AS sent_on, p.full_name
+         FROM disclosures d
+         LEFT JOIN providers p ON p.id = d.for_provider_id
+        WHERE d.id = $1
+        FOR UPDATE OF d`,
+      [disclosureId],
+    );
+    if (!before) throw new ReferralError('Disclosure not found.');
+    if (!before.required) {
+      /*
+       * The same gate as the residence disclosure, reading the same derived flag, and
+       * for the same reason: § 1812.533(b)(4) is a Chapter 7 obligation, so recording
+       * one against a referral Chapter 7 does not reach would record an obligation that
+       * was never owed. The flag is derived from who was referred (core 0027, widened by
+       * 0029), never supplied by a caller.
+       */
+      throw new ReferralError(
+        'This referral is not a nurses\' registry referral, so § 1812.533(b)(4) requires '
+        + 'no complaint contacts for it. Recording them would be a record of an '
+        + 'obligation that does not exist.',
+      );
+    }
+    if (before.sent_on !== null) {
+      throw new ReferralError(
+        'The complaint contacts are already recorded as delivered. That date is part of '
+        + 'the permanent record and is not corrected in place.',
+      );
+    }
+
+    await tx.query(
+      `UPDATE disclosures SET complaint_contacts_sent_on = $2 WHERE id = $1`,
+      [disclosureId, deliveredOn],
+    );
+    await insertTimeline(tx, {
+      caseId: before.case_id,
+      type: 'disclosure',
+      author: actor,
+      body:
+        'Complaint contacts under Civil Code § 1812.533(b)(4) delivered to the patient '
+        + `on ${deliveredOn}`
+        + (before.full_name ? `, for the referral of ${before.full_name}.` : '.'),
+    });
+    await audit({
+      ...ctx,
+      action: 'update',
+      entity: 'disclosure',
+      entityId: disclosureId,
+      diff: { complaintContactsSentOn: deliveredOn, caseId: before.case_id },
     }, tx);
   });
 }

@@ -120,6 +120,12 @@ export interface CaseReferralRow {
   nurseDisclosureRequired: boolean;
   nurseDisclosureSentOn: string | null;
   nurseDisclosureMethod: string | null;
+  /**
+   * § 1812.533(b)(4)'s other half, and the column nothing in this product used to
+   * write. The public platform reads it to tell the household whether they have the
+   * complaint contacts, so while it was unwritten that panel read "due" permanently.
+   */
+  complaintContactsSentOn: string | null;
   /** The copy of the statement that went out, if one was kept. Migration 0018. */
   writtenStatementDocumentId: string | null;
 }
@@ -195,7 +201,7 @@ export async function getCase(
             d.written_due_on, d.written_sent_on, d.written_method,
             d.written_statement_document_id,
             d.nurse_disclosure_required, d.nurse_disclosure_sent_on,
-            d.nurse_disclosure_method
+            d.nurse_disclosure_method, d.complaint_contacts_sent_on
        FROM referrals r
        JOIN providers p ON p.id = r.provider_id
        JOIN disclosures d ON d.id = r.disclosure_id
@@ -295,6 +301,7 @@ export async function getCase(
       nurseDisclosureRequired: r.nurse_disclosure_required === true,
       nurseDisclosureSentOn: asDate(r.nurse_disclosure_sent_on),
       nurseDisclosureMethod: (r.nurse_disclosure_method as string) ?? null,
+      complaintContactsSentOn: asDate(r.complaint_contacts_sent_on),
     })),
   };
 }

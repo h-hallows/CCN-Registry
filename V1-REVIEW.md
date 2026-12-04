@@ -511,31 +511,75 @@ the citation, which is the right way to be absent — but the public pages promi
 document, and the promise is the statute's rather than marketing's, so softening the copy
 would be the wrong repair.
 
-**The structural half is worse than the unfilled half.** Deliverability is defined in
-CCN-external, in `CCN-external/content/statutory/types.ts`. The record that a disclosure was given is
-written by the console, in `CCN-Registry: lib/domain/referral.ts`, inside the referral
-transaction. Core holds `STATUTORY_VERSIONS` — the version numbers, deliberately, with a
-comment explaining that the console has no copy of the texts and needs the numbers — and
-it holds no status. So **the console cannot ask whether the document it is recording as
-delivered is one the platform would render.** Nothing connects the two, and a referral can
-be logged against a disclosure whose only renderer refuses to show it. That is this
-project's signature failure in a new place: the gate on `cases → active`
-(`assert_nurse_disclosure`, armed by migration 0027 after years of being wired to
-nothing) is correct, tested and reachable, and it checks that a row says delivered rather
-than that anything could have been delivered.
+**TWO CORRECTIONS TO WHAT THIS SECTION FIRST SAID**, both in the direction of the system
+being better than the write-up claimed. They are left in rather than edited out, because
+the first draft was written from the schema and the second from the code, and the
+difference between them is the whole lesson.
 
-**The decision, which is not mine.** Either a referral must be refused while a required
-Chapter 7 text is undeliverable — in which case nursing referrals stop until counsel
-returns, and the gate belongs in core beside the versions, for exactly the reason the
-versions are there — or recording delivery is the operator's attestation that they handed
-over something on paper, in which case the system should say so explicitly and stop
-implying the portal is the channel. The first stops the business and is the safer reading
-of §§ 1812.5095(d) and 1812.533(b)(4). The second is defensible and needs the attestation
-to be real: a field the operator fills, not a flag derived from a row that exists.
+It said the delivery record was "a flag derived from a row that exists". It is not.
+`markNurseDisclosureDelivered` takes a date and a method from the operator, refuses a
+referral Chapter 7 does not reach, refuses a second write, writes a timeline entry naming
+the provider and an audit row — a proper attestation, and it was built precisely because
+core 0027 armed a gate the console could not otherwise satisfy. The derived thing is
+`nurse_disclosure_required`, which is the flag saying the obligation EXISTS, and deriving
+that is correct: a flag the caller sets is a flag the next caller forgets.
 
-Counsel questions 8 and 19 are already open on the wording. This adds the question of
-what the software should do in the meantime, which is a question for the operator and not
-for counsel, and it is the top item in § 6 for that reason.
+And it said the problem was that the console "cannot ask whether the document is one the
+platform would render". The sharper fact, found by looking for the writer rather than
+reading the schema: **`complaint_contacts_sent_on` had no writer at all.** The column
+arrived with migration 0004, is named in 0018's allow-list of settable delivery fields,
+and `CCN-external/lib/documents.ts` reads it to label the household's § 1812.533(b)(4)
+panel `delivered` or `due`. Nothing in either application ever wrote it. So that panel
+read "due" for every household from the day it was built, and no sequence of operator
+actions could have changed it. The column, the trigger permitting the write, and the
+screen reading it all existed. The write did not. The same shape as the two empty
+registers and as the nurse-disclosure flag nothing set for years.
+
+**The decision, now taken.** The attestation reading, not the refusal reading. The
+statute requires the disclosure to be made and names no channel; refusing a referral
+because our portal will not serve a counsel draft would be the software inventing a
+prohibition, and it would stop the business on a judgment that belongs to the operator
+and their lawyer. So the residence-disclosure path is unchanged, and the complaint
+contacts got the writer they never had.
+
+With one line drawn, and it is a fact rather than an opinion: **`unfilled` blocks a
+delivery record and `draft` does not.** The complaint contacts' text is an empty string,
+so nobody can have handed that document to anybody by any means, and a record saying they
+did is false on its face — `markComplaintContactsDelivered` refuses, before it opens a
+transaction, because the answer does not depend on the row. A draft has text, and whether
+to give a household an unapproved text is not arithmetic the software can do. Core's
+`STATUTORY_STATUS` (v0.11.0) carries the statuses to where the console can read them, for
+exactly the reason `STATUTORY_VERSIONS` is there, and `hasTextToDeliver` is deliberately
+not called `isDeliverable`, because CCN-external has a function of that name meaning the
+stricter thing. `CCN-core: tests/statutoryStatus.test.ts` asserts that `complaints` is the
+ONLY blocked document, so widening the block becomes a visible change in what the product
+refuses rather than a status edit.
+
+**What makes filling the contacts in actually work.**
+`COMPLAINT_CONTACTS_DOCUMENT.status` is derived from whether the addresses are present, so
+`CCN-external: tests/statutory.test.ts` fails the moment counsel supplies them, naming
+core — and the console's form appears by itself, which is asserted in
+`tests/complaintContacts.test.ts` against `complaintContactsPanel`, a named decision
+rather than a ternary in the page. That assertion is the one that matters here: a control
+gated on a condition nobody can reach is this project's most repeated defect, and one
+that stays hidden after the condition clears is the same defect with the sign flipped. The
+writer's successful path cannot be reached today by any input, so it is tested with
+`hasTextToDeliver` mocked — otherwise the fix for an unwritten column would be another
+untested writer.
+
+**And the rule, so the next one fails loudly.**
+`tests/deliveryColumns.test.ts` reads the settable-field list out of `disclosure_guard`
+itself and asserts that something in `lib/domain` writes each one. The allow-list is an
+allow-list so that a column added later is refused until somebody names it on purpose —
+and naming it is a promise that an operator can set it. Sabotage-verified by removing the
+new writer, which turns the suite red naming `complaint_contacts_sent_on`: the rule would
+have caught the original defect on the day the column was added.
+
+**What is still counsel's, and unchanged.** The two addresses themselves, and questions 8
+and 19 on the wording of both drafts. Until the contacts exist, a nursing household gets
+the residence disclosure (a draft, at the operator's discretion) and no complaint
+contacts, and two crossed pages still promise them the document. That promise is the
+statute's, so the repair is the contacts, not the copy.
 
 ### 4.3 The trap that has now been hit nine times
 
@@ -580,13 +624,12 @@ are different work.
 
 ## 6. Outstanding, in order
 
-0. **Operator, not counsel: what should the software do while the three Chapter 7 texts
-   are undeliverable?** Refuse the referral, or record an explicit operator attestation
-   that the document was handed over on paper. Today it does neither: the console records
-   delivery of a document the platform refuses to render, and cannot discover that,
-   because status lives in CCN-external and the row is written by CCN-Registry with only
-   core's version numbers in between. See § 4.8 — this is the item that decides whether
-   item 1 blocks referrals in software or only on paper.
+0. ~~What should the software do while the three Chapter 7 texts are undeliverable?~~
+   Decided and built: the attestation reading, because the statute names no channel and
+   refusing a referral over a counsel draft would be the software inventing a
+   prohibition. `unfilled` blocks a delivery record — there is no document — and `draft`
+   does not. The complaint contacts now have the writer they never had, and the form
+   appears by itself when counsel supplies the addresses. See § 4.8.
 1. Counsel: approve the two draft texts and supply the complaint contacts. **Blocks all
    referrals.**
 2. Counsel: the trading name. Blocks all marketing.

@@ -14,11 +14,15 @@ import { Documents } from '@/components/Documents';
 import { PortalAccess } from '@/components/PortalAccess';
 import { dueWording, URGENCY_LABEL } from '@/lib/domain/buckets';
 import {
+  COMPLAINT_CONTACTS_BLOCKED, complaintContactsPanel,
+} from '@/lib/domain/complaintContacts';
+import {
   ASSIGNMENT_FIELDS, assignmentMissing, chapter7Applies, civilLA, formatISODate,
 } from '@h-hallows/core/domain';
 import {
   addNoteAction, endEngagementAction, logCallAction,
-  markNurseDisclosureDeliveredAction, markWrittenSentAction,
+  markComplaintContactsDeliveredAction, markNurseDisclosureDeliveredAction,
+  markWrittenSentAction,
   recordCaseTermsAction, recordConsentAction, recordHouseholdFactsAction,
   recordMonthHoursAction, recordReferralOutcomeAction, recordServiceFailureAction,
   revokeConsentAction, withdrawBenchAction,
@@ -847,6 +851,74 @@ export default async function CasePage({
                     </div>
                   )
                 ) : null}
+
+                {/*
+                  * § 1812.533(b)(4)'s OTHER document, and the one this product could not
+                  * record at all. `complaint_contacts_sent_on` has been in the schema
+                  * since migration 0004 and in 0018's allow-list of settable delivery
+                  * fields, and nothing ever wrote it — while CCN-external read it to
+                  * tell the household whether they had the contacts, so that panel said
+                  * "due" for every household from the day it was built.
+                  *
+                  * The decision about what to show is `complaintContactsPanel`, not a
+                  * ternary here, because one of its branches is unreachable today and
+                  * must become reachable on its own the day counsel supplies the two
+                  * addresses. A control gated on a condition nobody can reach is this
+                  * project's most repeated defect; one that stays hidden after the
+                  * condition clears is the same defect with the sign flipped. Both
+                  * branches are tested in complaintContacts.test.ts without rendering.
+                  */}
+                {r.nurseDisclosureRequired ? (() => {
+                  const panel = complaintContactsPanel(r.complaintContactsSentOn);
+                  if (panel.show === 'delivered') {
+                    return (
+                      <p className="mt-2 text-xs leading-relaxed"
+                        style={{ color: 'var(--color-ok)' }}>
+                        Complaint contacts under § 1812.533(b)(4) delivered{' '}
+                        {shortDate(panel.on)}.
+                      </p>
+                    );
+                  }
+                  if (panel.show === 'blocked') {
+                    return (
+                      <p className="mt-2 text-xs leading-relaxed"
+                        style={{ color: 'var(--ink-faint)' }}>
+                        <strong>Complaint contacts: not yet deliverable.</strong>{' '}
+                        {COMPLAINT_CONTACTS_BLOCKED}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="mt-3 rounded px-3 py-3"
+                      style={{ background: 'var(--page)', border: '1px solid var(--line-soft)' }}>
+                      <p className="text-xs leading-relaxed"
+                        style={{ color: 'var(--color-critical)' }}>
+                        <strong>The complaint contacts have not gone out.</strong>{' '}
+                        Civil Code § 1812.533(b)(4) asks for two things, and this is the
+                        second: where to complain about licensed nursing care. It is a
+                        separate record from the residence disclosure above.
+                      </p>
+                      <ActionForm
+                        action={markComplaintContactsDeliveredAction}
+                        submitLabel="Record the complaint contacts"
+                      >
+                        <input type="hidden" name="disclosureId" value={r.disclosureId} />
+                        <input type="hidden" name="caseId" value={kase.id} />
+                        <div className="mt-2">
+                          <label className="label" htmlFor={`contactsOn-${r.id}`}>
+                            Delivered on
+                          </label>
+                          <input id={`contactsOn-${r.id}`} name="deliveredOn" type="date"
+                            className="input" required defaultValue={todayISO} />
+                        </div>
+                        <p className="mt-2 text-[0.6875rem] leading-relaxed"
+                          style={{ color: 'var(--ink-faint)' }}>
+                          Settable once, like every other delivery fact on this record.
+                        </p>
+                      </ActionForm>
+                    </div>
+                  );
+                })() : null}
 
                 {!r.writtenSentOn ? (
                   <div className="mt-3">

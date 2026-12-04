@@ -45,7 +45,8 @@ import {
   PROVIDER_TYPES, ProviderEditError, recordProviderFacts, recordStatedRate,
 } from '@/lib/queries/providerEdits';
 import {
-  endEngagement, makeReferral, markNurseDisclosureDelivered, markWrittenStatementSent,
+  endEngagement, makeReferral, markComplaintContactsDelivered,
+  markNurseDisclosureDelivered, markWrittenStatementSent,
   recordReferralOutcome,
   ReferralError,
 } from '@/lib/domain/referral';
@@ -1189,6 +1190,46 @@ export async function markNurseDisclosureDeliveredAction(
     return {
       ok: 'Residence disclosure recorded as delivered. The engagement can be entered now.',
     };
+  } catch (err) {
+    return fail(messageOf(err));
+  }
+}
+
+/**
+ * The § 1812.533(b)(4) complaint contacts, recorded as delivered.
+ *
+ * The third § 1812.533(b)(4) form on this screen and the one that had no form at all:
+ * `complaint_contacts_sent_on` has existed since migration 0004 and nothing in this
+ * product ever wrote it, while CCN-external read it to tell the household whether they
+ * had the document. That panel said "due" for every household, permanently.
+ *
+ * No `method` field, deliberately, and this is the one place it differs from the
+ * residence disclosure above. That column does not exist: migration 0004 gave the
+ * residence disclosure a `nurse_disclosure_method` and gave this one only a date. Adding
+ * a method here would mean a migration, and inventing a column to hold a fact nobody has
+ * asked for is how a schema fills up with fields nothing writes — which is the defect
+ * this whole action exists to repair.
+ */
+export async function markComplaintContactsDeliveredAction(
+  _prev: ActionState | undefined, form: FormData,
+): Promise<ActionState> {
+  const { operator, ctx } = await requireOperator();
+  try {
+    const parsed = z.object({
+      disclosureId: uuid,
+      deliveredOn: isoDate,
+      caseId: uuid,
+    }).parse({
+      disclosureId: form.get('disclosureId'),
+      deliveredOn: form.get('deliveredOn'),
+      caseId: form.get('caseId'),
+    });
+
+    await markComplaintContactsDelivered(
+      ctx, parsed.disclosureId, parsed.deliveredOn, operator.displayName);
+    revalidatePath(`/cases/${parsed.caseId}`);
+    revalidatePath('/compliance');
+    return { ok: 'Complaint contacts recorded as delivered.' };
   } catch (err) {
     return fail(messageOf(err));
   }
