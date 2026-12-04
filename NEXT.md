@@ -117,13 +117,28 @@ user accumulated a live `sessions` row per sign-in for fourteen days each, with 
 to end any of them"*. That was found and fixed in CCN-external. The console never got
 the fix, and both applications write the same `sessions` table.
 
-It is not purely a defect, which is why it is here rather than done. One live session
-per operator is what the sibling application decided; whether an operator may stay
-signed in on a laptop and a phone at once is a decision about how the tool is used.
-What is not a decision is the second half: signing out ends the current session and
-there is no way to end any of the others. Until today the only lever was disabling the
-account, and that is now `npm run operator:revoke` — disable, then `--restore` — which
-works and is a blunt instrument for "I left myself signed in on a borrowed machine".
+~~It is not purely a defect, which is why it is here rather than done.~~ **Done, 3
+December 2026.** It was left here as a decision — whether an operator may stay signed in
+on a laptop and a phone at once is a question about how the tool is used, not a bug —
+and the decision went the sibling application's way: `consumeMagicLink` now deletes this
+operator's sessions before issuing one.
+
+Three reasons it went that way rather than staying open. The sibling application already
+answered the same question on the same table, and two applications writing one
+`sessions` table with opposite habits is worse than either habit — whichever behaviour
+somebody reads, the other is also true somewhere. The console's whole authorisation is a
+twelve-hour emailed link, so an unbounded set of live sessions nobody can enumerate is
+the larger risk. And the cost is one sentence long and recoverable: signing in on a
+second device ends the first.
+
+The second half was never a decision, and it is what made the first one easy: signing
+out ends the current session and there was no way to end any of the others. No screen
+listed them, so the operator could not end what they could not see, and the only lever
+was disabling the account — `npm run operator:revoke`, which works and is a blunt
+instrument for "I left myself signed in on a borrowed machine". `tests/auth.test.ts`
+asserts the delete runs BEFORE the insert, because a reorder would wipe the session it
+had just issued and sign the operator straight back out, and that is the likely
+regression here rather than the delete going missing. Both were sabotage-verified.
 
 **And the shared `sessions` table is worth stating plainly.** Both applications insert
 into it, keyed on `users.id`, and a session row does not record which application

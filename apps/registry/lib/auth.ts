@@ -99,6 +99,27 @@ export async function consumeMagicLink(token: string): Promise<Operator | null> 
   if (!row) return null;
 
   const sessionToken = randomBytes(32).toString('base64url');
+  /*
+   * ANY EARLIER SESSION FOR THIS OPERATOR ENDS HERE, and the delete is the point.
+   *
+   * Without it each sign-in left a live `sessions` row behind for SESSION_TTL_DAYS. The
+   * console has a sign-out, and it ends the session whose cookie the browser is holding
+   * — so every other row stayed live and unreachable, by design rather than by neglect:
+   * there was no screen, and no way for the operator to end one they could not see.
+   * `scripts/operator-sessions.mjs` exists because counting them was the only way to
+   * find out.
+   *
+   * CCN-external's `startSession` already does exactly this and its comment says the
+   * same accumulation was found and fixed there. The console never got the fix. Two
+   * applications writing one `sessions` table with opposite habits is the worse half of
+   * that: whichever behaviour somebody reads, the other one is also true somewhere.
+   *
+   * The cost is real and small: signing in on a second device ends the first. For a
+   * console whose entire authorisation is a twelve-hour emailed link, an unbounded set
+   * of live sessions nobody can enumerate is the larger risk, and the public platform
+   * settled this question already. Matching it is the conservative answer.
+   */
+  await query(`DELETE FROM sessions WHERE user_id = $1`, [row.user_id]);
   await query(
     `INSERT INTO sessions (user_id, token_hash, expires_at)
      VALUES ($1, $2, now() + ($3 || ' days')::interval)`,
