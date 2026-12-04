@@ -120,9 +120,19 @@ export async function consumeMagicLink(token: string): Promise<Operator | null> 
    * settled this question already. Matching it is the conservative answer.
    */
   await query(`DELETE FROM sessions WHERE user_id = $1`, [row.user_id]);
+  /*
+   * `audience` is named rather than left to the trigger that would derive it.
+   *
+   * Migration 0041 fills it from the user's role when an INSERT omits it, so this would
+   * work either way — and saying `console` turns a derivation into an assertion the
+   * database checks: if this ever ran for a user who is not an operator, the row is
+   * refused instead of quietly written as a portal session. The console asking for the
+   * console's audience is a statement about what this code believes, and the point of
+   * putting the boundary in the schema is that a belief gets checked.
+   */
   await query(
-    `INSERT INTO sessions (user_id, token_hash, expires_at)
-     VALUES ($1, $2, now() + ($3 || ' days')::interval)`,
+    `INSERT INTO sessions (user_id, token_hash, expires_at, audience)
+     VALUES ($1, $2, now() + ($3 || ' days')::interval, 'console')`,
     [row.user_id, hash(sessionToken), String(SESSION_TTL_DAYS)],
   );
 
@@ -172,10 +182,27 @@ export async function getOperator(): Promise<Operator | null> {
    * sibling application has checked both from the start and says why.
    */
   const [row] = await query<{ id: string; email: string; display_name: string; role: string }>(
+    /*
+     * `s.audience = 'console'` is the third predicate, and it is a different KIND of
+     * check from the two beside it.
+     *
+     * `u.role` and `u.disabled_at` ask about the person. The audience asks about the
+     * SESSION: which application issued it. Before migration 0041 there was no way to
+     * ask that — a row recorded a user and a token and nothing else — so both
+     * applications re-derived the boundary from the role, and the whole of it was this
+     * clause here and one line of TypeScript in the sibling. Now the row carries the
+     * fact, the database refuses one that disagrees with the role, and this asks for it.
+     *
+     * Belt and braces on purpose: with the role predicate present it is redundant today.
+     * It stops being redundant the moment anything else issues a session for an
+     * operator-roled user — a second console, an admin script, an SSO bridge — and it is
+     * the clause that would still be true if somebody relaxed the one above it.
+     */
     `SELECT u.id, u.email, u.display_name, u.role
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1
         AND s.expires_at > now()
+        AND s.audience = 'console'
         AND u.role = 'operator'
         AND u.disabled_at IS NULL`,
     [hash(token)],

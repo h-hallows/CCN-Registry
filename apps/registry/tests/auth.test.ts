@@ -22,11 +22,13 @@ let db: DbHandle;
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
 
 /** Exactly the lookup in apps/registry/lib/auth.ts getOperator(). */
+/** Exactly the lookup in apps/registry/lib/auth.ts getOperator(), audience included. */
 const LOOKUP = `
   SELECT u.id, u.email, u.display_name, u.role
     FROM sessions s JOIN users u ON u.id = s.user_id
    WHERE s.token_hash = $1
      AND s.expires_at > now()
+     AND s.audience = 'console'
      AND u.role = 'operator'
      AND u.disabled_at IS NULL`;
 
@@ -152,5 +154,67 @@ describe('signing in ends the operator\'s other sessions', () => {
     expect(ins).toBeGreaterThan(-1);
     expect(del, 'the delete must run BEFORE the insert, or it removes the session it has'
       + ' just issued and signs the operator straight back out').toBeLessThan(ins);
+  });
+});
+
+/**
+ * The console asks for its own audience, and that predicate is load-bearing.
+ *
+ * Migration 0041 put "which application minted this" on the session row, derived from the
+ * user's role and refused if it disagrees. Before it, the boundary between a household's
+ * session and an operator's was this file's `u.role = 'operator'` and one line of
+ * TypeScript in CCN-external — each tested by its own repository and by nothing else.
+ */
+describe('a session carries the audience it was minted for', () => {
+  it('the console mints console sessions, and says so rather than relying on the trigger',
+    () => {
+      const source = readFileSync(app('lib/auth.ts'), 'utf8');
+      expect(source, 'consumeMagicLink should name the audience: the trigger would'
+        + ' derive it, and naming it is what makes the database check the claim')
+        .toMatch(/INSERT INTO sessions[\s\S]*?audience[\s\S]*?'console'/);
+      expect(source, 'getOperator should require it').toContain("s.audience = 'console'");
+    });
+
+  it('finds an operator session, which carries console', async () => {
+    const userId = await sessionFor('audience-ok@ccn.test', 'operator', 'audience-ok');
+    const [row] = await db.query<{ audience: string }>(
+      `SELECT audience::text FROM sessions WHERE user_id = $1`, [userId]);
+    expect(row!.audience).toBe('console');
+    expect(await db.query(LOOKUP, [hash('audience-ok')])).toHaveLength(1);
+  });
+
+  it('refuses a portal session even for a user whose role says operator', async () => {
+    /*
+     * THE TRIGGER IS STOOD DOWN TO BUILD THIS ROW, and that is the test rather than a
+     * workaround: migration 0041 makes a mismatched session unrepresentable, so the only
+     * way to show this predicate carries weight is to construct the state the database
+     * now forbids and watch the lookup refuse it anyway.
+     *
+     * What it stands for: a second console, an admin script or an SSO bridge issuing a
+     * session for an operator-roled user without going through consumeMagicLink. The
+     * role predicate beside it would pass such a row. This one would not.
+     */
+    const userId = await sessionFor('audience-bad@ccn.test', 'operator', 'unused-token');
+    await db.query(`ALTER TABLE sessions DISABLE TRIGGER trg_session_audience`);
+    try {
+      await db.query(
+        `INSERT INTO sessions (user_id, token_hash, expires_at, audience)
+         VALUES ($1, $2, now() + interval '1 day', 'portal')`,
+        [userId, hash('smuggled')],
+      );
+    } finally {
+      await db.query(`ALTER TABLE sessions ENABLE TRIGGER trg_session_audience`);
+    }
+
+    expect(await db.query(LOOKUP, [hash('smuggled')]),
+      'a portal session was accepted by the console lookup').toHaveLength(0);
+
+    // And the database refuses the same row with the guard back up, which is the
+    // first line of defence this test had to step around.
+    await expect(db.query(
+      `INSERT INTO sessions (user_id, token_hash, expires_at, audience)
+       VALUES ($1, $2, now() + interval '1 day', 'portal')`,
+      [userId, hash('refused')],
+    )).rejects.toThrow(/cannot hold a portal session/);
   });
 });
