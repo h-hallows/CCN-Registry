@@ -1,5 +1,5 @@
 /** Household and case reads. Every function that returns identifiable data audits the read. */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { asDate, asTimestamp } from './providers';
 import { emit } from '@/lib/metrics';
@@ -134,7 +134,7 @@ export async function listCases(
   ctx: AuditContext,
   filter?: { status?: CaseStatusValue },
 ): Promise<CaseListRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query(
     `SELECT c.id, c.status, c.care, c.urgency, c.hours_per_week, c.starts_on, c.ends_on,
             c.created_at, c.written_due_on, c.written_sent_on,
@@ -171,7 +171,7 @@ export async function getCase(
   ctx: AuditContext,
   caseId: string,
 ): Promise<{ kase: CaseDetail; timeline: TimelineRow[]; referrals: CaseReferralRow[] } | null> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query(
     `SELECT c.*, h.id AS h_id, h.display_name, h.dm_name, h.dm_relationship, h.dm_phone,
             h.dm_email, h.dm_location, h.dm_timezone, h.cr_name, h.cr_age, h.cr_area,
@@ -316,7 +316,7 @@ export async function logCall(
   caseId: string,
   body: string,
 ): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [prior] = await tx.query<{ n: string }>(
       `SELECT count(*) AS n FROM timeline_entries WHERE case_id = $1 AND type = 'call'`,
@@ -341,7 +341,7 @@ export async function logCall(
 
 /** A free-text note. I10: nothing here generates, suggests or templates content. */
 export async function addNote(ctx: AuditContext, caseId: string, body: string): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction((tx) =>
     insertTimeline(tx, { caseId, type: 'note', author: ctx.actor, body }),
   );

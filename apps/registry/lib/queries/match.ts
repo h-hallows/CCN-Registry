@@ -9,7 +9,8 @@
  * but an excluded entry carries only an id, a name and the reason. No profile, no rate,
  * no credential detail, and never a Live Scan result (COUNSEL.md question 5).
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { auditRead, type AuditContext } from '@/lib/audit';
 import {
   compareEligible, screen, type Candidate, type Exclusion, type MatchSignals,
@@ -188,7 +189,7 @@ export async function shortlistFor(
   caseId: string,
   today = new Date(),
 ): Promise<Shortlist | null> {
-  const db = await getDb();
+  const db = await consoleDb();
   const result = await screenCase(db, caseId, today);
   if (!result) return null;
 
@@ -206,7 +207,7 @@ export async function saveShortlistToTimeline(
   caseId: string,
   providerIds: string[],
 ): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   const { insertTimeline } = await import('@/lib/domain/referral');
   await handle.transaction(async (tx) => {
     const names = await tx.query<{ full_name: string }>(

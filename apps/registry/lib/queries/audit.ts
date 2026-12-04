@@ -24,7 +24,7 @@
  * the log as a view, and the subject whose trail was opened. Someone who reads a
  * household's history leaves the same mark as someone who reads the household.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import {
   AUDIT_ENTITIES, AUDIT_ENTITY_NAMES, AUDIT_VIEWS, auditEntityLabel,
   canonicalAuditEntity, isAuditView, type AuditEntity,
@@ -72,7 +72,7 @@ async function trail(
   limit: number,
 ): Promise<TrailRow[]> {
   const { sql } = spanSql(direction);
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; at: string; actor: string; action: string; entity: string;
     entity_id: string | null; actual_entity: string; diff: unknown; ip: string | null;
@@ -123,7 +123,7 @@ export async function householdTrail(
   ctx: AuditContext,
   householdId: string,
 ): Promise<HouseholdTrail | null> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [household] = await query<{ display_name: string }>(
     `SELECT display_name FROM households WHERE id = $1`, [householdId],
   );
@@ -159,7 +159,7 @@ export async function providerTrail(
   ctx: AuditContext,
   providerId: string,
 ): Promise<ProviderTrail | null> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [provider] = await query<{ full_name: string }>(
     `SELECT full_name FROM providers WHERE id = $1`, [providerId],
   );
@@ -198,7 +198,7 @@ export interface ActorRow {
 
 /** Everyone the log has ever recorded, busiest last seen first. */
 export async function actors(ctx: AuditContext): Promise<ActorRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     actor: string; reads: string; writes: string; first_at: string; last_at: string;
   }>(
@@ -240,7 +240,7 @@ export async function actorTrail(
   actor: string,
   limit = 300,
 ): Promise<ActorEntry[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; at: string; action: string; entity: string; entity_id: string | null;
     diff: unknown; ip: string | null;
@@ -271,7 +271,7 @@ export interface WriteEntry extends ActorEntry {
 
 /** Every write, newest first. The log is mostly reads, so the writes are the needle. */
 export async function recentWrites(ctx: AuditContext, limit = 200): Promise<WriteEntry[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; at: string; actor: string; action: string; entity: string;
     entity_id: string | null; diff: unknown; ip: string | null;
@@ -314,7 +314,7 @@ export interface Integrity {
  * say how many of them there are and what is wrong with them.
  */
 export async function integrity(ctx: AuditContext): Promise<Integrity> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
 
   const [totals] = await query<{
     total: string; reads: string; writes: string; oldest: string | null;
@@ -370,7 +370,7 @@ export async function integrity(ctx: AuditContext): Promise<Integrity> {
 
 /** Households to pick from, most recently touched first. */
 export async function householdChoices(): Promise<{ id: string; name: string }[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{ id: string; display_name: string }>(
     `SELECT id, display_name FROM households
       WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`,
@@ -379,7 +379,7 @@ export async function householdChoices(): Promise<{ id: string; name: string }[]
 }
 
 export async function providerChoices(): Promise<{ id: string; name: string }[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{ id: string; full_name: string }>(
     `SELECT id, full_name FROM providers
       WHERE deleted_at IS NULL ORDER BY full_name LIMIT 300`,

@@ -33,7 +33,7 @@
  * without knowing whose. Those two reads are audited against every household they name,
  * the same as opening the case would be. An instrumentation screen is not a side door.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { auditRead, type AuditContext } from '@/lib/audit';
 import type { ServiceFailureKind } from '@/lib/metrics';
 /*
@@ -89,7 +89,7 @@ export interface FunnelRow {
 const MIN_FOR_MEDIAN = 3;
 
 export async function funnel(ctx: AuditContext): Promise<FunnelRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
 
   /*
    * First occurrence per case per step. A case can be screened repeatedly and referred
@@ -222,7 +222,7 @@ export interface SourceRow {
  * family twice in two different dimensions; now the screen says not to.
  */
 export async function bySource(ctx: AuditContext): Promise<SourceRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     source: string; recorded_as: string; enquiries: string; referred: string;
   }>(
@@ -309,7 +309,7 @@ export interface Capacity {
 }
 
 export async function capacity(ctx: AuditContext): Promise<Capacity> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
 
   /*
    * HELD: referred and not ended.
@@ -503,7 +503,7 @@ export function trendOf(series: { hours: number }[]): { trend: Trend; decline: n
 }
 
 export async function leakage(ctx: AuditContext, months = 8): Promise<LeakageRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     case_id: string; household_id: string; display_name: string; status: string;
     month: string; billed_hours: string;
@@ -581,7 +581,7 @@ export interface FailureRow {
  * screen that counts them should not be the one place they are anonymous.
  */
 export async function failures(ctx: AuditContext, limit = 50): Promise<FailureRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; case_id: string; household_id: string; display_name: string;
     kind: string; on_date: string; note: string | null; created_at: string;
@@ -621,7 +621,7 @@ export async function measureForCase(
   ctx: AuditContext,
   caseId: string,
 ): Promise<CaseMeasure> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [f, h] = await Promise.all([
     query<{ id: string; kind: string; on_date: string; note: string | null }>(
       `SELECT id, kind::text, on_date::text, note FROM service_failures

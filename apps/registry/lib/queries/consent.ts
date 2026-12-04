@@ -18,7 +18,7 @@
  * anything that depended on it. A deleted consent is indistinguishable from one nobody
  * ever gave.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { insertTimeline } from '@/lib/domain/referral';
 
@@ -59,7 +59,7 @@ export async function consentsFor(
   ctx: AuditContext,
   householdId: string,
 ): Promise<ConsentRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; kind: string; granted_at: string; granted_by: string;
     scope_note: string | null; revoked_at: string | null;
@@ -96,7 +96,7 @@ export async function recordConsent(
     throw new ConsentError('Name the person who agreed. Consent is given by somebody.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [household] = await tx.query<{ id: string }>(
       `SELECT id FROM households WHERE id = $1 AND deleted_at IS NULL`,
@@ -151,7 +151,7 @@ export async function revokeConsent(
 ): Promise<void> {
   if (reason.trim().length < 3) throw new ConsentError('Record what they said.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [row] = await tx.query<{
       subject_id: string; kind: string; revoked_at: string | null; granted_by: string;

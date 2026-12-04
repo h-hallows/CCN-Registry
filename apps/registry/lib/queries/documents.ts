@@ -11,8 +11,9 @@
  * distinguishable from listing one. `recordDownload` is called by the download route
  * and nowhere else.
  */
+import { consoleDb } from '@/lib/consoleDb';
 import { createHash } from 'node:crypto';
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import type { AuditEntity } from '@h-hallows/core/domain';
 import { insertTimeline } from '@/lib/domain/referral';
@@ -128,7 +129,7 @@ export async function documentsFor(
   ctx: AuditContext,
   subject: Subject,
 ): Promise<DocumentRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw>(
     `SELECT ${COLUMNS} FROM documents
       WHERE ${COLUMN[subject.kind]} = $1
@@ -147,7 +148,7 @@ export async function documentsForCase(
   caseId: string,
   householdId: string,
 ): Promise<{ onTheCase: DocumentRow[]; onTheHousehold: DocumentRow[] }> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw & { scope: string }>(
     `SELECT ${COLUMNS},
             CASE WHEN case_id = $1 THEN 'case' ELSE 'household' END AS scope
@@ -193,7 +194,7 @@ export async function fileDocument(
   ctx: AuditContext,
   input: FileDocumentInput,
 ): Promise<{ id: string; sha256Hex: string; duplicateOf: string | null }> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction((tx) => fileDocumentInternal(tx, ctx, input));
 }
 
@@ -319,7 +320,7 @@ async function writeTimeline(
 export async function readDocument(
   id: string,
 ): Promise<{ filename: string; contentType: string; bytes: Buffer; sha256Hex: string } | null> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{
     filename: string; content_type: string; bytes: Buffer | null; sha256_hex: string;
   }>(
@@ -358,7 +359,7 @@ export async function setDocumentVisibility(
   id: string,
   visible: boolean,
 ): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [doc] = await tx.query<{
       visible_to_subject: boolean; redacted_at: string | null; filename: string;
@@ -414,7 +415,7 @@ export async function redactDocument(
 ): Promise<void> {
   if (reason.trim().length < 3) throw new DocumentError('Record why.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [doc] = await tx.query<{
       redacted_at: string | null; filename: string; sha256_hex: string;

@@ -17,7 +17,7 @@
  * whole point of the embargo is that terms cannot change under somebody mid-engagement,
  * and an editable row makes the posted date a claim rather than a record.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { addDays, civilLA, daysBetween, formatISODate, parseISODate } from '@h-hallows/core/domain';
 
@@ -49,7 +49,7 @@ export interface FeeScheduleRow {
  * nobody able to say what the terms were when somebody signed.
  */
 export async function feeScheduleHistory(ctx: AuditContext): Promise<FeeScheduleRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; version: number; max_fee_pct: string; payment_terms: string;
     body: string; posted_on: string; effective_from: string;
@@ -134,7 +134,7 @@ export async function postFeeSchedule(
     );
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const [next] = await tx.query<{ version: number }>(
       `SELECT coalesce(max(version), 0) + 1 AS version FROM fee_schedules`,
@@ -189,7 +189,7 @@ export interface NurseDelivery {
  * only form in which a gap is visible.
  */
 export async function nurseDeliveries(ctx: AuditContext): Promise<NurseDelivery[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     provider_id: string; full_name: string; type: string; status: string;
     delivered_version: number | null; delivered_on: string | null;
@@ -251,7 +251,7 @@ export async function recordFeeScheduleDelivery(
     beforeInterview: boolean;
   },
 ): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [provider] = await tx.query<{ type: string; full_name: string }>(
       `SELECT type::text AS type, full_name FROM providers

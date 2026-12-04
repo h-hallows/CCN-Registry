@@ -5,7 +5,7 @@
  * `eligibility()`, and nothing here is a credential until an operator accepts it in
  * lib/domain/credentialSubmissions.ts.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { LABEL } from '@h-hallows/core/domain';
 import type { CredentialType, ProviderType } from '@h-hallows/core/schema';
 import { auditRead, type AuditContext } from '@/lib/audit';
@@ -37,7 +37,7 @@ export interface PendingSubmission extends SubmissionBase {
 export async function listPendingSubmissions(
   ctx: AuditContext,
 ): Promise<PendingSubmission[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; provider_id: string; full_name: string; provider_type: ProviderType;
     type: CredentialType; identifier: string | null; document_url: string | null;
@@ -80,7 +80,7 @@ export async function listPendingSubmissions(
 
 /** For the nav badge. Deliberately counts nothing but what is still waiting. */
 export async function countPendingSubmissions(): Promise<number> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ n: string }>(
     `SELECT count(*) AS n FROM credential_submissions WHERE state = 'submitted'`,
   );
@@ -100,7 +100,7 @@ export async function listReviewedSubmissions(
   ctx: AuditContext,
   limit = 25,
 ): Promise<ReviewedSubmission[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; provider_id: string; full_name: string; provider_type: ProviderType;
     type: CredentialType; identifier: string | null; document_url: string | null;

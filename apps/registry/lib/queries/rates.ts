@@ -23,7 +23,7 @@
  * saying about the result, and says it rather than refusing, because the observation is
  * by credential level and the band is by service.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import {
   BANDED_SERVICES, CARE_LABEL, CREDENTIAL_LEVELS, CREDENTIAL_LEVEL_LABEL,
   RATE_BAND_INSERT, bandIsPostable, bandNotes, isBandedService, isCredentialLevel,
@@ -74,7 +74,7 @@ interface Row {
 }
 
 async function californiaToday(): Promise<string> {
-  const db = await getDb();
+  const db = await consoleDb();
   const [row] = await db.query<{ d: string }>(
     `SELECT (now() AT TIME ZONE 'America/Los_Angeles')::date::text AS d`);
   return row!.d;
@@ -92,7 +92,7 @@ async function californiaToday(): Promise<string> {
  * screen says so, and `bandNotes` is written around the gap rather than over it.
  */
 async function observedRates(): Promise<ObservedRates[]> {
-  const db = await getDb();
+  const db = await consoleDb();
   const rows = await db.query<{
     type: string; n: string; low: string | null; high: string | null; med: string | null;
   }>(
@@ -147,7 +147,7 @@ async function observedRates(): Promise<ObservedRates[]> {
 
 /** Every band ever posted, newest first, with what is live marked. */
 export async function rateBands(ctx: AuditContext): Promise<RateBandsState> {
-  const db = await getDb();
+  const db = await consoleDb();
   const today = await californiaToday();
 
   const rows = await db.query<Row>(
@@ -240,7 +240,7 @@ export interface PostedBand {
 }
 
 export async function postBand(ctx: AuditContext, input: NewBand): Promise<PostedBand> {
-  const db = await getDb();
+  const db = await consoleDb();
 
   if (!isBandedService(input.serviceKey)) {
     throw new RateBandError(

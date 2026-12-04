@@ -1,9 +1,9 @@
+import { consoleDb } from '@/lib/consoleDb';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { CareType } from '@h-hallows/core/schema';
 import { requireOperator } from '@/lib/operator';
 import { asDate, asTimestamp, getProviderWithStanding } from '@/lib/queries/providers';
-import { getDb } from '@h-hallows/core/db';
 import { AREAS, areaLabel, LABEL, requiredFor } from '@h-hallows/core/domain';
 import { civilLA, formatISODate } from '@h-hallows/core/domain';
 import {
@@ -49,7 +49,7 @@ export default async function ProviderPage({
   const required = requiredFor(provider);
   const todayISO = formatISODate(civilLA(today));
 
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const history = await query<{
     case_id: string; display_name: string; care: string; status: string;
     referred_at: string; outcome: string | null; ended_on: string | null;

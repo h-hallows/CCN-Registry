@@ -212,11 +212,23 @@ worked: `'operator'` sets the claim and changes no Postgres role, so the connect
 role was. `withRole`'s own doc comment carried the same mistake and is corrected in
 place.
 
-**Two things are deliberately NOT done, and in this order.** This repository is still
-pinned to core v0.11.0, because each app's `MIGRATION_NAMES` is what `/api/health`
-compares the deployed database against: re-pinning before 0040 is applied to Supabase
-makes both health endpoints report `schema: pending` and answer 503. So apply the
-migration, then re-pin, then wrap the call sites, then move `DATABASE_URL`.
+**Applied and converted, 4 December 2026.** Migration 0040 is applied to the deployed
+database and verified there: the role exists, holds no BYPASSRLS, is granted DELETE on
+`sessions` alone, and reads **zero rows** without the operator claim where the owner's
+connection reads rows regardless. Both apps are re-pinned to core v0.12.0, in that order,
+because re-pinning first would have had `/api/health` compare 40 expected migration names
+against 39 applied and answer 503.
+
+`lib/consoleDb.ts` then wrapped the handle rather than the 113 call sites — `consoleDb()`
+reads the same as `getDb()` at a call site and cannot be used without the drop — and
+`tests/consoleHandle.test.ts` holds the rule that nothing else may reach `getDb()`, with
+three named exceptions. The console's reads and writes are now subject to the § 4 policy
+matrix for the first time.
+
+**What is left is `DATABASE_URL`,** and it is now the backstop rather than the mechanism:
+with the wrappers in, a call site that forgot `consoleDb()` is unprotected again, and a
+constrained connection string is what would refuse it. That needs `ccn_console` given a
+login and a password, and verifying against the live console.
 
 `ccn_app` cannot be that role. It has no GRANT on several tables the console writes, and
 the invariants file forbids giving it DELETE — correctly, since it is the role the public

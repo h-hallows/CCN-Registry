@@ -17,7 +17,8 @@
  * `status` starts 'inactive' for the same reason. Active is a statement that this is
  * somebody we would put in front of a family, and nobody has met them yet.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { areaLabel } from '@h-hallows/core/domain';
 import type { ProviderType } from '@h-hallows/core/schema';
@@ -106,7 +107,7 @@ function asRow(r: Raw): ApplicationRow {
 }
 
 export async function unhandledApplications(ctx: AuditContext): Promise<ApplicationRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw>(
     `SELECT ${COLUMNS}
        FROM provider_applications a ${DUPLICATE_JOIN}
@@ -118,7 +119,7 @@ export async function unhandledApplications(ctx: AuditContext): Promise<Applicat
 }
 
 export async function countUnhandledApplications(): Promise<number> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ n: string }>(
     `SELECT count(*)::text AS n FROM provider_applications WHERE handled_at IS NULL`,
   );
@@ -129,7 +130,7 @@ export async function recentlyDecidedApplications(
   ctx: AuditContext,
   limit = 15,
 ): Promise<ApplicationRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw>(
     `SELECT ${COLUMNS}
        FROM provider_applications a ${DUPLICATE_JOIN}
@@ -175,7 +176,7 @@ export async function onboardApplicant(
   const fullName = input.fullName.trim();
   if (fullName.length < 2) throw new ApplicationError('Give them a name.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const application = await lockUnhandled(tx, input.applicationId);
 
@@ -228,7 +229,7 @@ export async function declineApplicant(
 ): Promise<void> {
   if (reason.trim().length < 3) throw new ApplicationError('Record why.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     await lockUnhandled(tx, applicationId);
     await tx.query(

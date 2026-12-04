@@ -26,8 +26,9 @@
  * There is no mail provider, so the link is returned to the operator to send. It is
  * displayed once and not stored: only its SHA-256 hash is written.
  */
+import { consoleDb } from '@/lib/consoleDb';
 import { createHash, randomBytes } from 'node:crypto';
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import type { AuditEntity } from '@h-hallows/core/domain';
 import { insertTimeline } from '@/lib/domain/referral';
@@ -159,7 +160,7 @@ export async function portalUsersFor(
   subjectId: string,
 ): Promise<PortalUser[]> {
   const map = MEMBERSHIP[kind];
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; email: string; display_name: string; last_seen_at: string | null;
     disabled_at: string | null; live_expires_at: string | null; accepted_at: string | null;
@@ -207,7 +208,7 @@ export async function portalUsersForMany(
   if (subjectIds.length === 0) return out;
 
   const map = MEMBERSHIP[kind];
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     subject_id: string; id: string; email: string; display_name: string;
     last_seen_at: string | null; disabled_at: string | null;
@@ -280,7 +281,7 @@ export async function grantPortalAccess(
    */
   const origin = portalOrigin();
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const [subject] = await tx.query<{ name: string }>(
       `SELECT ${map.nameColumn} AS name FROM ${map.subjectTable}
@@ -402,7 +403,7 @@ export async function reissuePortalLink(
   // Before the transaction, for the reason given on `portalOrigin`.
   const origin = portalOrigin();
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const [user] = await tx.query<{
       email: string; role: string; disabled_at: string | null;
@@ -483,7 +484,7 @@ export async function revokePortalAccess(
 ): Promise<void> {
   if (!reason.trim()) throw new AccessError('Record why.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [user] = await tx.query<{
       email: string; role: string; disabled_at: string | null; household_id: string | null;
@@ -534,7 +535,7 @@ export async function restorePortalAccess(
 ): Promise<void> {
   if (!reason.trim()) throw new AccessError('Record why.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [user] = await tx.query<{ email: string; role: string; disabled_at: string | null }>(
       `SELECT email, role::text AS role, disabled_at::text FROM users WHERE id = $1`,

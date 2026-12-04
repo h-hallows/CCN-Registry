@@ -9,7 +9,8 @@
  * Retention is currently unbounded — set a policy once counsel answers the HIPAA
  * question (COUNSEL.md question 4).
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { AUDIT_ENTITIES, isAuditView, type AuditEntity, type AuditView } from '@h-hallows/core/domain';
 
 export type AuditAction = 'read' | 'create' | 'update' | 'soft_delete';
@@ -71,7 +72,7 @@ function assertIdBelongs(record: AuditRecord): void {
  */
 export async function audit(record: AuditRecord, tx?: Tx): Promise<void> {
   assertIdBelongs(record);
-  const run = tx ?? (await getDb());
+  const run = tx ?? (await consoleDb());
   await run.query(
     `INSERT INTO audit_log (actor, action, entity, entity_id, diff, ip, user_agent)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,

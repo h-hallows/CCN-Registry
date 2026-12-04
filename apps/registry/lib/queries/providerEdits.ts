@@ -83,7 +83,8 @@
  * live case, so the warning names the same reason the match screen would print, and a
  * filter added to `screen` later is covered without anything here changing.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, type AuditContext } from '@/lib/audit';
 import { eligibility, looksLikeUntranslatedSlug, type CredentialLike } from '@h-hallows/core/domain';
 import { providerType, shiftBlock, type ProviderType } from '@h-hallows/core/schema';
@@ -378,7 +379,7 @@ export async function recordProviderFacts(
     );
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
 
   return handle.transaction(async (tx) => {
     const [before] = await tx.query<{
@@ -632,7 +633,7 @@ export async function recordStatedRate(
     }
   }
 
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [before] = await query<{ rate_hourly: string | null; rate_notes: string | null }>(
     `SELECT rate_hourly::text AS rate_hourly, rate_notes
        FROM providers WHERE id = $1 AND deleted_at IS NULL`,

@@ -16,7 +16,8 @@
  * whose Live Scan lapsed between the operator looking at the list and pressing the button
  * is refused by name.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { insertTimeline, SKILLED_CARE_TYPES } from '@/lib/domain/referral';
 import { screenCase } from './match';
@@ -71,7 +72,7 @@ export interface Bench {
 
 /** Every bench ever published for a case, newest first, live ones included. */
 export async function benchesFor(ctx: AuditContext, caseId: string): Promise<Bench[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
 
   const benches = await query<{
     id: string; case_id: string; published_at: string; published_by: string;
@@ -195,7 +196,7 @@ export async function publishBench(
     throw new BenchError('Choose at least one provider to put in front of the household.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   const now = input.now ?? new Date();
 
   return handle.transaction(async (tx) => {
@@ -303,7 +304,7 @@ export async function withdrawBench(
 ): Promise<void> {
   if (!reason.trim()) throw new BenchError('Record why the bench was withdrawn.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [bench] = await tx.query<{ case_id: string; withdrawn_at: string | null }>(
       `SELECT case_id, withdrawn_at::text FROM published_shortlists WHERE id = $1`,
@@ -358,7 +359,7 @@ export interface PendingRequest extends BenchRequest {
  * § 1812.533(b)(5) response measure is about how long they waited.
  */
 export async function pendingRequests(ctx: AuditContext): Promise<PendingRequest[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
 
   const rows = await query<{
     id: string; shortlist_id: string; case_id: string; provider_id: string;
@@ -408,7 +409,7 @@ export async function pendingRequests(ctx: AuditContext): Promise<PendingRequest
 }
 
 export async function countPendingRequests(): Promise<number> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ n: string }>(
     `SELECT count(*)::text AS n
        FROM shortlist_requests r
@@ -436,7 +437,7 @@ export async function resolveRequest(
 ): Promise<void> {
   if (!note.trim()) throw new BenchError('Record what was said.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [req] = await tx.query<{
       status: string; case_id: string; provider_id: string; full_name: string;
@@ -503,7 +504,7 @@ export async function feedbackForCase(
   ctx: AuditContext,
   caseId: string,
 ): Promise<FeedbackEntry[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; at: string; full_name: string; referral_id: string;
     referral_service_rating: number | null; would_refer_again: boolean | null;

@@ -2,7 +2,7 @@
  * Provider and credential reads/writes. Eligibility is computed here, in the query
  * layer, never in a component (I12).
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, diffOf, type AuditContext } from '@/lib/audit';
 import {
   credStatus, eligibility, LABEL, needsReverification, requiredFor,
@@ -115,7 +115,7 @@ export async function listProvidersWithStanding(
   ctx: AuditContext,
   today = new Date(),
 ): Promise<ProviderWithStanding[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const providers = await query(
     `SELECT ${PROVIDER_COLUMNS} FROM providers p
       WHERE p.deleted_at IS NULL
@@ -234,7 +234,7 @@ export async function upsertCredential(
   const { inspectedAt, inspectedBy, inspectedExpiryNoted } =
     assertInspection(input.type, input.inspection, ctx.actor, input.verifiedOn);
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const [existing] = await tx.query<{
       id: string; expires_on: string | null; verified_on: string;
@@ -314,7 +314,7 @@ export async function setProviderStatedRate(
   if (statedBy !== 'provider') {
     throw new Error('I5: a provider rate may only be recorded as stated by the provider.');
   }
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [before] = await query<{ rate_hourly: string | null; rate_notes: string | null }>(
     `SELECT rate_hourly, rate_notes FROM providers WHERE id = $1`, [providerId],
   );
@@ -338,7 +338,7 @@ export async function setProviderReferralStatus(
   status: 'active' | 'inactive' | 'do_not_refer',
   note: string,
 ): Promise<void> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [before] = await query<{ status: string }>(
     `SELECT status FROM providers WHERE id = $1`, [providerId],
   );

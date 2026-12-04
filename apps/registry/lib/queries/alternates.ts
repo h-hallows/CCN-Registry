@@ -39,7 +39,8 @@
  * form a way to silently drop the cover a case already has, which is the opposite of
  * what the form is for.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, type AuditContext } from '@/lib/audit';
 import { screenCase } from '@/lib/queries/match';
 /*
@@ -86,7 +87,7 @@ async function providerNames(
 export async function standingAlternates(
   caseId: string,
 ): Promise<{ providerId: string; fullName: string }[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   return query<{ providerId: string; fullName: string }>(
     `SELECT p.id::text AS "providerId", p.full_name AS "fullName"
        FROM cases c
@@ -111,7 +112,7 @@ export async function recordAlternates(
   caseId: string,
   providerIds: readonly string[],
 ): Promise<AlternatesWritten> {
-  const handle = await getDb();
+  const handle = await consoleDb();
 
   return handle.transaction(async (tx) => {
     const [before] = await tx.query<{

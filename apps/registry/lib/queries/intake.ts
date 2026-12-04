@@ -15,7 +15,8 @@
  * — which matters when the care that was asked for and the care that was arranged turn
  * out to differ.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { emit } from '@/lib/metrics';
 import { insertTimeline } from '@/lib/domain/referral';
@@ -106,7 +107,7 @@ function asRow(r: Raw, coverage: Map<string, number>): InquiryRow {
  * wrote — and `areaLabel` is what turns the form's slug into the same shape.
  */
 async function areaCoverage(): Promise<Map<string, number>> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{ area: string; n: string }>(
     `SELECT lower(a) AS area, count(*)::text AS n
        FROM providers p, unnest(p.areas) a
@@ -124,7 +125,7 @@ async function areaCoverage(): Promise<Map<string, number>> {
  * and the list cannot disagree about what "waiting" means.
  */
 export async function unhandledInquiries(ctx: AuditContext): Promise<InquiryRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw>(
     `SELECT ${COLUMNS}
        FROM inquiries i
@@ -141,7 +142,7 @@ export async function unhandledInquiries(ctx: AuditContext): Promise<InquiryRow[
 }
 
 export async function countUnhandledInquiries(): Promise<number> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ n: string }>(
     `SELECT count(*)::text AS n FROM inquiries WHERE handled_at IS NULL`,
   );
@@ -153,7 +154,7 @@ export async function recentlyHandled(
   ctx: AuditContext,
   limit = 15,
 ): Promise<InquiryRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<Raw>(
     `SELECT ${COLUMNS}
        FROM inquiries i
@@ -213,7 +214,7 @@ export async function convertInquiry(
   if (dmName.length < 2) throw new IntakeError('Name the person engaging care.');
   if (crArea.length < 2) throw new IntakeError('Say which area they are in.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const inquiry = await lockUnhandled(tx, input.inquiryId);
 
@@ -330,7 +331,7 @@ export async function turnAwayInquiry(
 ): Promise<void> {
   if (reason.trim().length < 3) throw new IntakeError('Record why.');
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     await lockUnhandled(tx, inquiryId);
 

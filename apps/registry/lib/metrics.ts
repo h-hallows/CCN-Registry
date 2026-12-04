@@ -18,7 +18,8 @@
  *    shifting hours to a direct hire while keeping the registry for fill-in. See
  *    `recordMonthHours`.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import { formatISODate, civilLA, startOfMonth } from '@h-hallows/core/domain';
 import { audit, type AuditContext } from '@/lib/audit';
 
@@ -40,7 +41,7 @@ export async function emit(
   payload: Record<string, unknown> = {},
   tx?: Tx,
 ): Promise<void> {
-  const run = tx ?? (await getDb());
+  const run = tx ?? (await consoleDb());
   await run.query(
     `INSERT INTO metric_events (event, case_id, provider_id, payload)
      VALUES ($1, $2, $3, $4::jsonb)`,
@@ -100,7 +101,7 @@ export async function recordServiceFailure(
     throw new MeasureError('That date is in the future.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [kase] = await tx.query<{ id: string }>(
       `SELECT id FROM cases WHERE id = $1 AND deleted_at IS NULL`, [caseId],
@@ -152,7 +153,7 @@ export async function recordMonthHours(
     throw new MeasureError('That is more hours than the month holds.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [kase] = await tx.query<{ id: string }>(
       `SELECT id FROM cases WHERE id = $1 AND deleted_at IS NULL`, [caseId],

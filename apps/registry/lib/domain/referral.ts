@@ -14,8 +14,8 @@
  * channel. If counsel later allows a recorded or interactive voice disclosure, that is a
  * schema change plus a review, not a config flag.
  */
+import { consoleDb } from '@/lib/consoleDb';
 import type { Tx } from '@h-hallows/core/db';
-import { getDb } from '@h-hallows/core/db';
 import { audit, type AuditContext } from '@/lib/audit';
 import { emit } from '@/lib/metrics';
 import { asISODate, civilLA, eligibility, formatISODate, writtenStatementDueOn } from '@h-hallows/core/domain';
@@ -83,7 +83,7 @@ export async function makeReferral(
     throw new ReferralError('Record the name of the person the disclosure was given to.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   const now = input.now ?? new Date();
   const today = formatISODate(civilLA(now));
   const writtenDue = writtenStatementDueOn(today);
@@ -419,7 +419,7 @@ export async function markWrittenStatementSent(
    */
   sentStatement?: { filename: string; contentType: string; bytes: Buffer },
 ): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [before] = await tx.query<{ case_id: string }>(
       `SELECT case_id FROM disclosures WHERE id = $1`, [disclosureId]);
@@ -503,7 +503,7 @@ export async function markNurseDisclosureDelivered(
   if (!method.trim()) {
     throw new ReferralError('Record how the residence disclosure was delivered.');
   }
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [before] = await tx.query<{
       case_id: string; required: boolean; sent_on: string | Date | null; full_name: string;
@@ -620,7 +620,7 @@ export async function markComplaintContactsDelivered(
     );
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [before] = await tx.query<{
       case_id: string; required: boolean; sent_on: string | Date | null; full_name: string;
@@ -722,7 +722,7 @@ export async function recordReferralOutcome(
     actor: string;
   },
 ): Promise<{ caseId: string; providerId: string; engaged: boolean }> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   const result = await handle.transaction(async (tx) => {
     const [referral] = await tx.query<{
       case_id: string; provider_id: string; outcome: string | null;
@@ -847,7 +847,7 @@ export async function endEngagement(ctx: AuditContext, input: {
   endedOn: string;
   actor: string;
 }): Promise<void> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   await handle.transaction(async (tx) => {
     const [before] = await tx.query<{ created_at: string; primary_provider_id: string | null }>(
       `SELECT created_at, primary_provider_id FROM cases WHERE id = $1`, [input.caseId],

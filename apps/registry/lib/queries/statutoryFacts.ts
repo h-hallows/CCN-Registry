@@ -42,7 +42,8 @@
  * filled into it. `src/domain/assignment.ts` is explicit about why: a fee basis derived
  * from a schedule maximum nobody agreed to is exactly the false entry the section names.
  */
-import { getDb, type Tx } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
+import { type Tx } from '@h-hallows/core/db';
 import {
   ASSIGNMENT_FIELDS, assignmentMissing,
   type AssignmentField,
@@ -219,7 +220,7 @@ function stillMissing(missing: readonly AssignmentField[]): FactNote | null {
 export async function recordHouseholdFacts(
   ctx: AuditContext, householdId: string, input: HouseholdFactsInput,
 ): Promise<Written> {
-  const db = await getDb();
+  const db = await consoleDb();
   const next: HouseholdFactsInput = {
     crName: trimmed(input.crName),
     crAge: input.crAge,
@@ -378,7 +379,7 @@ export async function recordHouseholdFacts(
 export async function recordCaseTerms(
   ctx: AuditContext, caseId: string, input: CaseTermsInput,
 ): Promise<Written> {
-  const db = await getDb();
+  const db = await consoleDb();
 
   return db.transaction(async (tx) => {
     const [before] = await tx.query<{
@@ -524,7 +525,7 @@ export async function recordCaseTerms(
 
 /** The in-force posted maximum, for the screen to show beside the fee. Null where none. */
 export async function postedFeeMaximum(): Promise<{ version: number; maxFeePct: number } | null> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ version: number; max_fee_pct: string }>(
     `SELECT version, max_fee_pct::text
        FROM fee_schedules

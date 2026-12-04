@@ -11,7 +11,7 @@
  * The counts are a measure of where the work comes from, which § 8 needs in order to
  * answer whether the binding constraint is demand or capacity.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 
 export class PartnerError extends Error {}
@@ -172,7 +172,7 @@ export interface AttributionDisagreement {
 export async function attributionDisagreements(
   ctx: AuditContext,
 ): Promise<AttributionDisagreement[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     inquiry_id: string; received_at: string; household_id: string; display_name: string;
     on_enquiry_id: string | null; on_enquiry_name: string | null;
@@ -244,7 +244,7 @@ export interface PartnerPopulation {
  * tests/partners.test.ts, which forbids `FROM referral_partners` outside this module.
  */
 export async function partnerPopulation(): Promise<PartnerPopulation> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ partners: string; referrals: string; became: string }>(
     `WITH ${PARTNER_REFERRALS_CTE}
      SELECT (SELECT count(*) FROM referral_partners)::text              AS partners,
@@ -279,7 +279,7 @@ export interface PartnerRow {
 }
 
 export async function listPartners(ctx: AuditContext): Promise<PartnerRow[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; name: string; org: string | null; role: string | null;
     phone: string | null; email: string | null; notes: string | null;
@@ -365,7 +365,7 @@ export async function addPartner(
   const name = input.name.trim();
   if (name.length < 2) throw new PartnerError('Give them a name.');
 
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const [row] = await query<{ id: string }>(
     `INSERT INTO referral_partners (name, org, role, phone, email, notes)
      VALUES ($1, $2, $3, $4, $5, $6)
@@ -419,7 +419,7 @@ export interface UnattributedReferral {
 export async function unattributedReferrals(
   ctx: AuditContext,
 ): Promise<UnattributedReferral[]> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const rows = await query<{
     id: string; received_at: string; name: string; care_type: string | null;
     area: string | null; urgency: string | null; handled: boolean;
@@ -485,7 +485,7 @@ export async function attachReferralToPartner(
   inquiryId: string,
   partnerId: string,
 ): Promise<{ partnerName: string; householdAttributed: boolean }> {
-  const handle = await getDb();
+  const handle = await consoleDb();
   return handle.transaction(async (tx) => {
     const [inquiry] = await tx.query<{
       partner_id: string | null; name: string; household_id: string | null;

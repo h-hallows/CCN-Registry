@@ -34,9 +34,17 @@ async function one<T>(sql: string, params: unknown[] = []): Promise<T> {
   return row;
 }
 
+/*
+ * `ORDER BY created_at, id` — the id is the tie-break and it is load-bearing. The seed
+ * writes its cases in one transaction, so they share a `created_at` to the microsecond
+ * and `ORDER BY created_at LIMIT 1` picks among equals in whatever order the plan
+ * happens to produce. It picked one case for the first test in this file and a different
+ * one for the last, which is the fourth time in this programme a `LIMIT 1` without a
+ * total order has returned a different row than the run before.
+ */
 const anActiveCase = () => one<{ id: string; household_id: string }>(
   `SELECT id, household_id FROM cases
-    WHERE status = 'active' AND deleted_at IS NULL ORDER BY created_at LIMIT 1`,
+    WHERE status = 'active' AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1`,
 );
 
 describe('recording a service failure', () => {
@@ -519,7 +527,15 @@ describe('what the screens read', () => {
   });
 
   it('gives a case its own two series', async () => {
+    /*
+     * Writes its own failure rather than reading one an earlier test in this file left
+     * behind. It was relying on the first test's row and on both tests picking the same
+     * case out of a tied `ORDER BY created_at` — so it reported "no service failures"
+     * for a case that had none, which is a true answer to a question nobody meant to
+     * ask. The assertion below is unchanged: both series still have to come back.
+     */
     const kase = await anActiveCase();
+    await recordServiceFailure(TEST_CTX, kase.id, 'other', '2026-05-04', 'Its own row.');
     await recordMonthHours(TEST_CTX, kase.id, '2026-05-01', 60);
     const mine = await measureForCase(TEST_CTX, kase.id);
     expect(mine.hours.some((h) => h.month === '2026-05-01')).toBe(true);

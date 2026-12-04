@@ -30,7 +30,7 @@
  * writes its own audit rows (§ 3.8). Opening the register leaves the same mark as
  * opening the households in it.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import type { Tx } from '@h-hallows/core/db';
 import {
   ASSIGNMENT_FIELDS, ASSIGNMENT_LOG_CORRECTION, ASSIGNMENT_LOG_INSERT,
@@ -214,7 +214,7 @@ export async function register(
    */
   limit?: number,
 ): Promise<RegisterPage> {
-  const db = await getDb();
+  const db = await consoleDb();
   const where: string[] = [];
   const params: unknown[] = [];
   if (filter?.caseId) { params.push(filter.caseId); where.push(`a.case_id = $${params.length}`); }
@@ -284,7 +284,7 @@ export async function register(
  * register nobody has checked look identical until someone asks.
  */
 export async function integrity(ctx: AuditContext): Promise<RegisterIntegrity> {
-  const db = await getDb();
+  const db = await consoleDb();
   const skilled = `c.care = ANY(${SKILLED_SQL_ARRAY})`;
 
   const [totals] = await db.query<{
@@ -389,7 +389,7 @@ function factsOf(row: {
  * finds out here, not in the middle of a disclosure call.
  */
 export async function blockers(): Promise<Blocker[]> {
-  const db = await getDb();
+  const db = await consoleDb();
   const rows = await db.query<{
     case_id: string; household_id: string; household: string; care: string; status: string;
     cr_name: string | null; cr_address: string | null; physician_name: string | null;
@@ -422,7 +422,7 @@ export async function blockers(): Promise<Blocker[]> {
  * cannot disagree about what § 1812.529 needs.
  */
 export async function assignmentBlockersFor(caseId: string): Promise<AssignmentField[]> {
-  const db = await getDb();
+  const db = await consoleDb();
   const [row] = await db.query<{
     care: string; cr_name: string | null; cr_address: string | null;
     physician_name: string | null; starts_on: string | Date | null; fee_pct: string | null;
@@ -481,7 +481,7 @@ export async function fileCorrection(
     throw new RegisterError('Service cannot end before it begins.');
   }
 
-  const db = await getDb();
+  const db = await consoleDb();
   return db.transaction(async (tx) => {
     const [prior] = await tx.query<{ id: string; case_id: string; superseded: boolean }>(
       `SELECT a.id, a.case_id,
@@ -528,7 +528,7 @@ export async function fileMissingEntry(
   ctx: AuditContext,
   referralId: string,
 ): Promise<string> {
-  const db = await getDb();
+  const db = await consoleDb();
   return db.transaction(async (tx) => {
     const [row] = await tx.query<{
       care: string; fee_pct: string | null; cr_name: string | null;

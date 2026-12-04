@@ -1,5 +1,5 @@
 /** Compliance screen. Spec § 5 and § 7 (M7). */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { auditRead, type AuditContext } from '@/lib/audit';
 import {
   SEVERITY, civilLA, formatISODate, requiredFor, type CredStatus,
@@ -131,7 +131,7 @@ export interface Compliance {
 }
 
 export async function getCompliance(ctx: AuditContext, today = new Date()): Promise<Compliance> {
-  const { query } = await getDb();
+  const { query } = await consoleDb();
   const standing = await listProvidersWithStanding(ctx, today);
 
   const credentialQueue: CredentialQueueRow[] = [];

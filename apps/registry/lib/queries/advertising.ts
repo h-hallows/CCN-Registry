@@ -30,7 +30,7 @@
  * advertising record, and when, is a fact worth having when somebody later asks whether
  * an advertisement was known about.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import {
   AD_MEDIA, ADVERTISING_LOG_CLOSE, ADVERTISING_LOG_CORRECTION, ADVERTISING_LOG_INSERT,
   ADVERTISING_WINDOW_DAYS, advertisingCoverage, contactLineProblem, isAdMedium,
@@ -121,7 +121,7 @@ function toEntry(r: Row): AdEntry {
 }
 
 async function californiaToday(): Promise<string> {
-  const db = await getDb();
+  const db = await consoleDb();
   const [row] = await db.query<{ d: string }>(
     `SELECT (now() AT TIME ZONE 'America/Los_Angeles')::date::text AS d`);
   return row!.d;
@@ -137,7 +137,7 @@ async function californiaToday(): Promise<string> {
  * year is the natural page, and the window is already computed.
  */
 export async function record(ctx: AuditContext): Promise<AdvertisingState> {
-  const db = await getDb();
+  const db = await consoleDb();
   const rows = await db.query<Row>(
     `${ENTRY_SELECT} ORDER BY a.appeared_from DESC, a.corrects_id NULLS FIRST, a.created_at`);
   const entries = rows.map(toEntry);
@@ -192,7 +192,7 @@ export interface NewAdvertisement {
 export async function recordAdvertisement(
   ctx: AuditContext, input: NewAdvertisement,
 ): Promise<string> {
-  const db = await getDb();
+  const db = await consoleDb();
 
   if (!isAdMedium(input.medium)) {
     throw new AdvertisingError(
@@ -247,7 +247,7 @@ export async function recordAdvertisement(
 export async function withdrawAdvertisement(
   ctx: AuditContext, id: string, on: string,
 ): Promise<void> {
-  const db = await getDb();
+  const db = await consoleDb();
   await db.transaction(async (tx) => {
     const closed = await tx.query<{ id: string; appeared_from: string }>(
       ADVERTISING_LOG_CLOSE, [id, on]);
@@ -288,7 +288,7 @@ export interface Correction {
  * belongs in the record as one.
  */
 export async function correctEntry(ctx: AuditContext, input: Correction): Promise<string> {
-  const db = await getDb();
+  const db = await consoleDb();
   const note = input.note.trim();
   if (note === '') {
     throw new AdvertisingError(

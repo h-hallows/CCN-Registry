@@ -26,7 +26,7 @@
  *
  * There is no bulk accept and no "accept as submitted" path, for the same reason.
  */
-import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { asISODate } from '@h-hallows/core/domain';
 import type { CredentialType } from '@h-hallows/core/schema';
 import { audit, type AuditContext } from '@/lib/audit';
@@ -120,7 +120,7 @@ export async function acceptSubmission(
     throw new SubmissionError('Record the date the credential was verified.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   const result = await handle.transaction(async (tx): Promise<AcceptSubmissionResult> => {
     const [submission] = await tx.query<SubmissionRow>(
       `SELECT id, provider_id, type, state, document_url, document_id
@@ -265,7 +265,7 @@ export async function rejectSubmission(
     throw new SubmissionError('Record why the submission was not accepted.');
   }
 
-  const handle = await getDb();
+  const handle = await consoleDb();
   const row = await handle.transaction(async (tx) => {
     const [rejected] = await tx.query<{ id: string; provider_id: string }>(
       `UPDATE credential_submissions
