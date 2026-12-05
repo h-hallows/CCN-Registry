@@ -130,6 +130,35 @@ one has lost its excuse. The low-risk shape when it is done: per-file environmen
 rather than switching the whole suite off `node`, so the other 459 tests keep the
 environment they pass under.
 
+## Owed to this repository — the page fan-outs, closed 5 December 2026
+
+Each of the eighteen pages under `app/(app)` loads its panels with `Promise.all` over
+several query functions, and not one of those call sites was covered by any test in any
+engine — they are server components, and until T12 this suite could not render one. One
+unit test caught the single fan-out that lives in a query module (`measureForCase`), and
+that was the whole of it.
+
+`apps/registry/tests/pageFanOut.test.tsx` renders all eighteen, with `requireOperator`
+granted and `@/lib/consoleDb` swappable, and asks two things of each: that it renders at
+all, and that it renders the same SIZE for the console as for the owner. The owner's
+handle bypasses row-level security on this database, so it is the baseline for what there
+is to see; a console render that is smaller means rows it cannot read.
+
+**Two failure modes, and only one is quiet** — measured, not assumed. Revoking a GRANT
+from `ccn_console` raises `permission denied for table …`, so the page throws and the
+first assertion catches it. Dropping an operator POLICY raises nothing: the rows are not
+there, the screen renders, the panel says "none". That is the one the comparison exists
+for, and the file carries a planted case that drops `service_failures`' only policy, sees
+the measure screen shrink while the owner's does not, and puts it back — so the detector
+proves itself on every run rather than having been proved once by hand.
+
+Two things that went wrong on the way, both left in the file's comments. The first version
+compared counts of empty-state panels and was vacuous: the busiest screen renders no
+empty panels at all, so it compared zero with zero, and the sabotage that should have
+failed it passed. And the comparison is on size rather than bytes because `/audit` does
+not render identically twice — reading the audit log is itself an audited event, so the
+second render sees the row the first one wrote.
+
 ## Owed to this repository — the console's own sessions
 
 **`consumeMagicLink` inserts a session without ending the ones already there.** The
