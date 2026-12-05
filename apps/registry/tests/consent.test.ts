@@ -87,6 +87,19 @@ describe('the gate it opens', () => {
       `INSERT INTO partner_users (partner_id, user_id) VALUES ($1, $2)
        ON CONFLICT DO NOTHING`, [partner.id, user.id]);
 
+    /*
+     * The household records the sender FIRST, before the enquiry names it.
+     *
+     * Core migration 0043 refuses a family whose two columns name different senders, and
+     * this fixture used to leave the household's blank. Ordering matters because each
+     * `db.query` here is its own transaction: the constraint triggers are deferred to
+     * COMMIT, so an enquiry inserted alone with a sender its household does not have is
+     * refused at that commit, however soon the next statement would have fixed it. These
+     * tests are about the consent gate rather than attribution, so the family holds
+     * together from the start.
+     */
+    await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
+      [householdId, partner.id]);
     const inquiry = await one<{ id: string }>(
       `INSERT INTO inquiries (name, phone, relationship, source_path, partner_id,
                               household_id, referrer)

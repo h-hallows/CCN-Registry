@@ -446,6 +446,32 @@ describe('one partner population', () => {
 describe('the two columns that record one sender', () => {
   const CTX = { ...TEST_CTX, actor: 'reconciler@example.com' };
 
+  /**
+   * Write a disagreement the way one actually arrives: from outside this console.
+   *
+   * Core migration 0043 put a `DEFERRABLE INITIALLY DEFERRED` constraint trigger on each
+   * table, so a family whose enquiry and household name different senders can no longer
+   * be written at all — by this console, by the public platform, or by hand. Two tests
+   * below are about what happens when one EXISTS, and that state is now unrepresentable
+   * through ordinary writes, so they construct it deliberately with the guards stood
+   * down.
+   *
+   * That is not a workaround. Rows written before 0043 can still disagree — a constraint
+   * trigger judges writes, not history — and `attributionDisagreements()` is the screen
+   * that shows an operator the list. Standing the guards down is how a test represents a
+   * row that predates them.
+   */
+  async function writtenFromOutside<T>(fn: () => Promise<T>): Promise<T> {
+    await db.query(`ALTER TABLE households DISABLE TRIGGER households_one_sender_per_family`);
+    await db.query(`ALTER TABLE inquiries  DISABLE TRIGGER inquiries_one_sender_per_family`);
+    try {
+      return await fn();
+    } finally {
+      await db.query(`ALTER TABLE inquiries  ENABLE TRIGGER inquiries_one_sender_per_family`);
+      await db.query(`ALTER TABLE households ENABLE TRIGGER households_one_sender_per_family`);
+    }
+  }
+
   /** An enquiry that has already become a household, with no sender recorded yet. */
   async function convertedFamily(): Promise<{ inquiryId: string; householdId: string }> {
     const household = await one<{ id: string }>(
@@ -509,9 +535,13 @@ describe('the two columns that record one sender', () => {
       `SELECT id, name FROM referral_partners ORDER BY name LIMIT 2`);
     const family = await convertedFamily();
     try {
-      // The household was recorded as sent by one partner; the enquiry is offered another.
-      await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
-        [family.householdId, first!.id]);
+      // The household was recorded as sent by one partner; the enquiry is offered
+      // another. Written from outside, because a household naming a sender its enquiry
+      // does not is a state core 0043 refuses — and this test is about the console
+      // refusing to CHOOSE between two senders, which is a different refusal.
+      await writtenFromOutside(() => db.query(
+        `UPDATE households SET partner_id = $2 WHERE id = $1`,
+        [family.householdId, first!.id]));
 
       await expect(attachReferralToPartner(CTX, family.inquiryId, second!.id))
         .rejects.toThrow(PartnerError);
@@ -535,6 +565,11 @@ describe('the two columns that record one sender', () => {
      * The case no test of our own writes can reach: the public platform, the seed, or
      * somebody at a psql prompt. Written here the way they would write it — straight at
      * the column — which is the only reason this can fail.
+     *
+     * Since core 0043 that write is refused at commit, so it goes through
+     * `writtenFromOutside`. The screen has not become dead code: a constraint trigger
+     * judges writes and not history, so rows written before 0043 can still disagree, and
+     * this is how a test represents one of them.
      */
     const partner = await one<{ id: string; name: string }>(
       `SELECT id, name FROM referral_partners ORDER BY name LIMIT 1`);
@@ -543,8 +578,9 @@ describe('the two columns that record one sender', () => {
       const before = await attributionDisagreements(CTX);
       expect(before.some((d) => d.inquiryId === family.inquiryId)).toBe(false);
 
-      await db.query(`UPDATE inquiries SET partner_id = $2 WHERE id = $1`,
-        [family.inquiryId, partner.id]);
+      await writtenFromOutside(() => db.query(
+        `UPDATE inquiries SET partner_id = $2 WHERE id = $1`,
+        [family.inquiryId, partner.id]));
 
       const found = (await attributionDisagreements(CTX))
         .find((d) => d.inquiryId === family.inquiryId);
@@ -571,8 +607,9 @@ describe('the two columns that record one sender', () => {
       expect(Number(logged.n)).toBeGreaterThan(0);
 
       // Agreed, and it leaves the screen. Both directions, or it only tests one.
-      await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
-        [family.householdId, partner.id]);
+      await writtenFromOutside(() => db.query(
+        `UPDATE households SET partner_id = $2 WHERE id = $1`,
+        [family.householdId, partner.id]));
       expect((await attributionDisagreements(CTX))
         .some((d) => d.inquiryId === family.inquiryId)).toBe(false);
     } finally {
@@ -592,10 +629,12 @@ describe('the two columns that record one sender', () => {
       `SELECT id, name FROM referral_partners ORDER BY name LIMIT 2`);
     const family = await convertedFamily();
     try {
-      await db.query(`UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
-        [family.inquiryId, first!.id]);
-      await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
-        [family.householdId, second!.id]);
+      await writtenFromOutside(() => db.query(
+        `UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
+        [family.inquiryId, first!.id]));
+      await writtenFromOutside(() => db.query(
+        `UPDATE households SET partner_id = $2 WHERE id = $1`,
+        [family.householdId, second!.id]));
 
       const both = (await attributionDisagreements(CTX))
         .find((d) => d.inquiryId === family.inquiryId);
@@ -604,8 +643,9 @@ describe('the two columns that record one sender', () => {
       expect(both!.onHouseholdName).toBe(second!.name);
 
       // Now the null-sided shape, which is the one a `<>` comparison loses.
-      await db.query(`UPDATE inquiries SET partner_id = NULL WHERE id = $1`,
-        [family.inquiryId]);
+      await writtenFromOutside(() => db.query(
+        `UPDATE inquiries SET partner_id = NULL WHERE id = $1`,
+        [family.inquiryId]));
       const nulled = (await attributionDisagreements(CTX))
         .find((d) => d.inquiryId === family.inquiryId);
       expect(
@@ -637,10 +677,12 @@ describe('the two columns that record one sender', () => {
       for (const [onEnquiry, onHousehold] of [
         [partner.id, partner.id], [partner.id, null], [null, partner.id],
       ] as const) {
-        await db.query(`UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
-          [family.inquiryId, onEnquiry]);
-        await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
-          [family.householdId, onHousehold]);
+        await writtenFromOutside(() => db.query(
+        `UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
+          [family.inquiryId, onEnquiry]));
+        await writtenFromOutside(() => db.query(
+        `UPDATE households SET partner_id = $2 WHERE id = $1`,
+          [family.householdId, onHousehold]));
         const during = await partnerPopulation();
         expect(during.referrals, `${onEnquiry} / ${onHousehold}`)
           .toBe(before.referrals + 1);
@@ -677,10 +719,12 @@ describe('the two columns that record one sender', () => {
     const family = await convertedFamily();
     try {
       const before = await partnerPopulation();
-      await db.query(`UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
-        [family.inquiryId, first!.id]);
-      await db.query(`UPDATE households SET partner_id = $2 WHERE id = $1`,
-        [family.householdId, second!.id]);
+      await writtenFromOutside(() => db.query(
+        `UPDATE inquiries  SET partner_id = $2 WHERE id = $1`,
+        [family.inquiryId, first!.id]));
+      await writtenFromOutside(() => db.query(
+        `UPDATE households SET partner_id = $2 WHERE id = $1`,
+        [family.householdId, second!.id]));
 
       const during = await partnerPopulation();
       expect(during.referrals).toBe(before.referrals + 2);

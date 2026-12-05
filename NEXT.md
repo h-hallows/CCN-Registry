@@ -335,6 +335,22 @@ SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ccn_app` — 0005 grants
 `rate_limit_hits_id_seq` by name, so the next `bigserial` a migration adds is reachable
 for INSERT and fails on its sequence, on a path nobody changed.
 
+~~**Two columns for one fact, with nothing stopping them disagreeing.**~~ **Done in core
+v0.15.0, migration 0043 — `one_sender_per_family`.** The SQL reasoned out in the doc
+comment above `attributionDisagreements` was lifted into a migration unchanged: one
+`assert_one_sender_per_family(uuid)`, reached from a `DEFERRABLE INITIALLY DEFERRED`
+constraint trigger on each table, plus the safe half of the backfill and only that half.
+
+Deferral turned out to be load-bearing for a different reason than the comment gave. The
+comment said an immediate trigger would reject `convertInquiry`'s sequence; it would not —
+in that order the household is inserted before any enquiry references it, so the
+disagreement never exists as a visible state, and sabotaging the migration to
+`INITIALLY IMMEDIATE` failed no test. The order that needs deferral is an operator moving
+a family from one sender to the other: two columns, and whichever goes first leaves the
+pair disagreeing until the second lands. Both orders are tested now.
+
+The original entry, for the record:
+
 **Two columns for one fact, with nothing stopping them disagreeing.** `inquiries.partner_id`
 and `households.partner_id` both answer "which partner sent this family", and
 `partner_referrals()` scopes a partner's sight of a referral on the enquiry's key alone
@@ -351,12 +367,16 @@ its enquiry is safe and grants nobody anything, and the reverse is an access gra
 belongs to an operator, which is what the new screen gives them the list for. Reasoned
 from the DDL rather than executed.
 
-**No CHECK on `providers.rate_hourly`.** `recordStatedRate` validates the attestation and
-the provider's existence; "above nothing, at most 1000" lives in the zod schema in
-`app/(app)/actions.ts`, so a caller reaching the module directly can write a negative
-rate. Either a `> 0` floor in the module or a column CHECK in core — the latter is the
-one that holds for every caller. Worth weighing against the I5 and § 1812.530-531
-reasoning that nothing here sets, suggests or caps a rate: a floor at zero is not a cap.
+~~**No CHECK on `providers.rate_hourly`.**~~ **Already done, and this entry was stale** —
+closed by core migration 0039, `providers_stated_rate_is_sayable`:
+`CHECK (rate_hourly IS NULL OR (rate_hourly > 0 AND rate_hourly <= 1000)) NOT VALID`,
+with the I5 and § 1812.5095(b)(3) reasoning written into the migration — the CHECK is not
+a cap, it refuses values nobody could have stated. The entry survived the work that
+closed it and was nearly rebuilt from this file on 5 December; the migration's own first
+sentence is this entry's first sentence, which is how it was caught.
+
+Worth a note on its own account: a "still owed" list that keeps a closed item is worse
+than one that is merely incomplete, because the next reader believes it.
 
 ## Repository visibility — a decision, with an order
 
