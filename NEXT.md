@@ -90,6 +90,27 @@ whoever is working, and no mechanism does that today.
 
 ## Owed to this repository
 
+~~**Every write button in this console is gated by something no test can drive.**~~
+**Done, 5 December 2026 — T12.** `happy-dom` is a devDependency, the environment is
+per-file (`// @vitest-environment happy-dom` in `tests/actionForm.test.tsx`) exactly as
+this entry asked, `include` also matches `.test.tsx`, and eleven tests drive the gate: the
+trigger is not a submit button, the question is asked in the document with the question as
+its accessible name, the only submit lives inside the panel, focus lands on cancel,
+Escape and Cancel both close it and leave what was typed, Return in a text input is
+prevented while a textarea keeps its newline, accepting posts once with the typed values,
+and the panel closes afterwards. Each of the three sentences the component calls
+load-bearing was sabotage-verified: `type="submit"` on the trigger, the Return guard
+removed, and the close-after-post effect removed, each turning red on its own assertion.
+
+One thing that had to change beyond what this entry predicted: `vitest.config.ts` now sets
+`esbuild: { jsx: 'automatic' }`. The tsconfig sets `jsx: preserve` and leaves the
+transform to Next, so vitest fell back to the classic one and the first component test
+failed with "React is not defined" from inside `components/ActionForm.tsx` rather than
+from the test. The alternative was adding an import to shipped code to suit the test
+runner.
+
+The original entry, for the record:
+
 **Every write button in this console is gated by something no test can drive.** The
 native `window.confirm` that used to gate them was replaced with an in-page confirmation
 in `components/ActionForm.tsx`, specifically so the write surface would be reachable to
