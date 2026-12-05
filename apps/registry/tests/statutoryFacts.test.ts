@@ -107,13 +107,36 @@ beforeAll(async () => {
 beforeEach(restore);
 afterAll(restore);
 
+/**
+ * Empty a fact the schema now refuses to let go of.
+ *
+ * Core migration 0044 puts a BEFORE UPDATE guard on `households.physician_name`: it
+ * cannot be emptied while a case on that household is live and in Chapter 7, because
+ * § 1812.524 is why such a case could be referred at all. The fixtures below need a
+ * record in exactly that state — a live nursing case with facts missing — in order to
+ * test what the APPLICATION does about it, and that state is no longer reachable through
+ * an ordinary write.
+ *
+ * So it is constructed deliberately, with the guard stood down. A row written before 0044
+ * can be in this state, which is why the application half still has to refuse the
+ * referral rather than assuming the database has made it impossible.
+ */
+async function withoutThePhysicianGuard<T>(fn: () => Promise<T>): Promise<T> {
+  await db.query(`ALTER TABLE households DISABLE TRIGGER trg_physician_under_live_nursing`);
+  try {
+    return await fn();
+  } finally {
+    await db.query(`ALTER TABLE households ENABLE TRIGGER trg_physician_under_live_nursing`);
+  }
+}
+
 describe('the referral the console could not complete', () => {
   it('is refused on an empty record and goes through once the facts are written', async () => {
     // Nothing on the record, which is the state `convertInquiry` leaves every household
     // it opens in: it writes neither of the two household facts, and no code could.
-    await db.query(
+    await withoutThePhysicianGuard(() => db.query(
       `UPDATE households SET cr_name = NULL, cr_address = NULL, physician_name = NULL
-        WHERE id = $1`, [householdId]);
+        WHERE id = $1`, [householdId]));
     await db.query(
       `UPDATE cases SET starts_on = NULL, fee_pct = NULL WHERE id = $1`, [caseId]);
 
@@ -162,8 +185,8 @@ describe('the referral the console could not complete', () => {
   });
 
   it('says what a case still cannot supply instead of reporting a clean save', async () => {
-    await db.query(`UPDATE households SET physician_name = NULL WHERE id = $1`,
-      [householdId]);
+    await withoutThePhysicianGuard(() => db.query(
+      `UPDATE households SET physician_name = NULL WHERE id = $1`, [householdId]));
     const written = await recordCaseTerms(TEST_CTX, caseId, {
       startsOn: '2026-11-25', endsOn: null, hoursPerWeek: 36, feePct: 18, rateAgreed: 82,
     });
@@ -201,11 +224,23 @@ describe('what it refuses to take away', () => {
     const after = await householdRow();
     expect(after.physician_name).toBe(saved.household.physician_name);
 
-    // And the database would have allowed it, which is the point of refusing here.
-    await db.query(`UPDATE households SET physician_name = NULL WHERE id = $1`,
-      [householdId]);
-    const bypassed = await householdRow();
-    expect(bypassed.physician_name).toBeNull();
+    /*
+     * THIS USED TO READ "and the database would have allowed it, which is the point of
+     * refusing here", and then emptied the column to prove it. That was true, and it was
+     * the gap NEXT.md carried as owed: the application was the only thing between a live
+     * nursing case and no ordering physician behind it.
+     *
+     * Core migration 0044 closed it. The same statement is now refused by the schema, so
+     * the line that documented the gap documents the invariant instead — and both halves
+     * are asserted, because the application's refusal is the one that produces a sentence
+     * an operator can act on, and the database's is the one that holds for every writer.
+     */
+    await expect(db.query(
+      `UPDATE households SET physician_name = NULL WHERE id = $1`, [householdId],
+    )).rejects.toThrow(/ordering physician was on the record/);
+
+    const stillThere = await householdRow();
+    expect(stillThere.physician_name).toBe(saved.household.physician_name);
   });
 
   it('refuses to empty a patient name the register has already stated', async () => {

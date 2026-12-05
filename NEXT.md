@@ -253,8 +253,21 @@ guard on `households` keyed on `SKILLED` — the care type. Chapter 7 attaches t
 referred provider, so `recordHouseholdFacts` now asks the database's own
 `chapter_7_applies(provider_type, care_type)` over the referrals on each live case, which
 catches the case the care-type version would have missed: an RN in the house on a case
-filed as `companion`. The trigger on `households` is still owed, and should be written
-against that predicate rather than against `SKILLED`.
+filed as `companion`. ~~The trigger on `households` is still owed, and should be written
+against that predicate rather than against `SKILLED`.~~ **Done, core v0.16.0, migration
+0044** — written against that predicate, and sabotaging it back to the care type fails one
+test and only one: the RN on a companion case.
+
+It refuses emptying a name that was there, under a live Chapter 7 case, and nothing else:
+not a correction, which is what an operator legitimately needs, and not a household with
+no physician yet, because an enquiry becomes a household long before anybody asks. Applied
+to the deployed database and verified there.
+
+The line in `tests/statutoryFacts.test.ts` that read *"and the database would have allowed
+it, which is the point of refusing here"* now asserts the opposite. It had pinned this
+exact gap, so closing the gap inverted it — and both halves are asserted, because the
+application's refusal is the one that produces a sentence an operator can act on and the
+schema's is the one that holds for every writer.
 
 **An application role that does not bypass row-level security.** The largest item in
 this file, and it was invisible until Block B went looking for something else.
