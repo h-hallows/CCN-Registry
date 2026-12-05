@@ -140,14 +140,38 @@ asserts the delete runs BEFORE the insert, because a reorder would wipe the sess
 had just issued and sign the operator straight back out, and that is the likely
 regression here rather than the delete going missing. Both were sabotage-verified.
 
-**And the shared `sessions` table is worth stating plainly.** Both applications insert
-into it, keyed on `users.id`, and a session row does not record which application
-minted it. The boundary holds today because the public platform's resolver refuses
-`role === 'operator'` outright — *"the console is a different application"* — and the
-console's `getOperator` requires `role = 'operator'`. Two predicates in two
-repositories, each enforcing the boundary from its own side, with nothing in the schema
-saying so. A third consumer of that table, or either predicate relaxed, and a portal
-session becomes a console session. The database should carry it.
+~~**And the shared `sessions` table is worth stating plainly.**~~ **Done, 4 December
+2026** — core v0.13.0 and v0.14.0.
+
+It said: both applications insert into it, keyed on `users.id`, and a session row does not
+record which application minted it. The boundary held because the platform's resolver
+refused `role === 'operator'` and the console's `getOperator` required
+`role = 'operator'` — two predicates in two repositories, each enforcing the line from
+its own side, with nothing in the schema saying so. A third consumer, or either predicate
+relaxed, and a portal session becomes a console session. *The database should carry it.*
+
+It carries it now, in two steps.
+
+**0041 put the fact on the row.** `sessions.audience` is derived from the user's role by a
+trigger and a row that contradicts it is refused, so a household's session cannot be
+stamped `console` by any writer. A second trigger refuses a role change while the user
+holds sessions, since the first one watches `sessions` and cannot see a role that changes
+afterwards. Both applications now assert their own audience when minting — turning a
+derivation into a claim the database checks — and require it when looking up. Deliberately
+backward compatible: the trigger derives the column when an INSERT omits it, which is what
+both deployed apps did, so it could be applied to a running deployment on its own.
+
+**0042 made the wrong row invisible rather than merely unasked for.** Two SELECT policies
+let a claimless `ccn_console` see operator sessions and operator users and nothing else,
+so `getOperator` no longer runs on the owner's handle: it drops the role and claims
+nothing, which resolves the circularity — it cannot ask whether the caller is an operator
+while asserting that they are. Deleting the lookup's own predicates would not change what
+comes back. Only possible because 0040 gave the console a role of its own.
+
+Verified on the deployed database with its real session rows: the operator's session
+resolves under the claimless role, a household's is invisible to the same two queries, and
+the owner still sees it — so the difference is the policy choosing rather than the query
+failing.
 
 ## Owed to core
 
