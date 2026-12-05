@@ -10,7 +10,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
-import { getDb } from '@h-hallows/core/db';
+import { getDb, withRole } from '@h-hallows/core/db';
 import { audit } from '@/lib/audit';
 
 export const SESSION_COOKIE = 'ccn_session';
@@ -163,7 +163,28 @@ export async function getOperator(): Promise<Operator | null> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
 
-  const { query } = await getDb();
+  /*
+   * DROPPED TO `ccn_console` WITH NO CLAIM, and the missing claim is the point.
+   *
+   * This read decides WHETHER the caller is an operator. It cannot ask under the
+   * operator claim, because the claim is what the answer is supposed to justify — and
+   * `operator_all` is `USING (is_operator())`, so a claim-bearing connection is shown
+   * every session in the table. That is why this ran on the owner's handle, which holds
+   * `rolbypassrls` on the deployed database, and why it was the one place in this
+   * console where application code was the whole control.
+   *
+   * Core migration 0042 gives `ccn_console` two SELECT policies — operator sessions, and
+   * operator users — so a claimless drop sees exactly the rows this function is entitled
+   * to. A household's session is not refused here; it is not there. Deleting the
+   * predicates below would not change what comes back, which is what it means for the
+   * database to carry the boundary rather than this file.
+   *
+   * `withRole` directly rather than `consoleDb()`: that handle sets the operator claim,
+   * which is the one thing this read must not do.
+   */
+  const handle = await getDb();
+  const query = <T>(sql: string, params: unknown[]) =>
+    withRole(handle, 'ccn_console', null, (tx) => tx.query<T>(sql, params));
   /*
    * `role` and `disabled_at` are both predicates here, not decoration.
    *

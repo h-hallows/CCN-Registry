@@ -32,10 +32,12 @@ const MAY_USE_THE_OWNER_HANDLE: Record<string, string> = {
     'It is the wrapper. It calls getDb() once and hands back a handle that drops the'
     + ' role, which is the only legitimate use of the raw handle in this application.',
   'lib/auth.ts':
-    'It decides WHETHER the caller is an operator, by reading sessions and users. Asking'
-    + ' the database that question while asserting the operator claim is circular — the'
-    + ' claim is what the answer is supposed to justify — so this reads as the owner and'
-    + ' is the one place where the application code is the whole control.',
+    'It decides WHETHER the caller is an operator, and cannot ask under the operator'
+    + ' claim, because the claim is what the answer is supposed to justify. It takes the'
+    + ' raw handle in order to call withRole with NO claim — core 0042 gives ccn_console'
+    + ' SELECT policies for operator sessions and operator users, so the lookup sees'
+    + ' exactly what it is entitled to. The token exchange and the sign-out delete still'
+    + ' run as the owner.',
   'app/api/health/route.ts':
     'Readiness. It must answer when the database is broken, reads only _migrations,'
     + ' and a claim-bearing transaction is one more thing that can fail in the path'
@@ -90,6 +92,26 @@ describe('the owner handle is reached from three files', () => {
         `${file} no longer uses getDb; remove it from the list`).toBe(true);
       expect(reason.length).toBeGreaterThan(60);
     }
+  });
+
+  it('the session lookup drops the role and claims nothing', () => {
+    /*
+     * The shape, asserted against the source, because the behaviour lives in core —
+     * `CCN-core: tests/consoleSessionVisibility.test.ts` proves a claimless
+     * `ccn_console` sees operator sessions and no others. What this file can check is
+     * that this application still asks that way: `consoleDb()` would set the operator
+     * claim, which is the one thing this read must not do, and reverting to it would
+     * make the lookup see every session in the table again while every test still
+     * passed.
+     */
+    const source = readFileSync(app('lib/auth.ts'), 'utf8');
+    expect(source, 'getOperator should drop to ccn_console with null claims')
+      .toMatch(/withRole\(handle, 'ccn_console', null/);
+    // The CALL, not the word: the comment above that lookup names consoleDb() in order
+    // to say why it is not used there, and a test that cannot tell prose from code would
+    // have to be satisfied by deleting the explanation.
+    expect(source, 'and must not use the claim-bearing handle for that read')
+      .not.toMatch(/await consoleDb\(/);
   });
 
   it('detects a file that has gone back to the owner handle', () => {
