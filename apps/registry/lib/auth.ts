@@ -12,6 +12,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { getDb, withRole } from '@h-hallows/core/db';
 import { audit } from '@/lib/audit';
+import { consoleDb } from '@/lib/consoleDb';
 
 export const SESSION_COOKIE = 'ccn_session';
 const TOKEN_TTL_MINUTES = 15;
@@ -56,7 +57,19 @@ export async function requestMagicLink(
 ): Promise<{ url: string } | null> {
   if (!isPermittedOperator(email)) return null;
 
-  const { query } = await getDb();
+  /*
+   * `consoleDb()` rather than the raw handle, as of 6 December 2026, and the reason is
+   * that the raw handle stopped being a privileged one. `DATABASE_URL` names
+   * `ccn_console`, which holds neither exemption, so a statement that asserts no claim
+   * meets `operator_all FOR ALL USING (is_operator())` and touches nothing — and on this
+   * deployment no connection asserts a claim, because Supabase's pooler drops the libpq
+   * startup options core sets them with. Core `INVARIANTS.md` I16 has the measurements.
+   *
+   * So this upsert and the token insert below would both have failed silently or loudly
+   * depending on the statement, and the sign-in surface is the one place where "it was
+   * working yesterday" cannot be the first way anybody finds out.
+   */
+  const { query } = await consoleDb();
   const normalised = email.trim().toLowerCase();
   const [user] = await query<{ id: string }>(
     `INSERT INTO users (email, display_name)
@@ -79,7 +92,27 @@ export async function requestMagicLink(
 
 /** Consume a magic-link token and start a session. Single use. */
 export async function consumeMagicLink(token: string): Promise<Operator | null> {
-  const { query } = await getDb();
+  /*
+   * ONE TRANSACTION, WITH THE OPERATOR CLAIM, and both halves of that are changes.
+   *
+   * The claim, because `DATABASE_URL` now names `ccn_console` and nothing arrives with
+   * the connection (core `INVARIANTS.md` I16): without it the UPDATE below matches no
+   * row and this function returns null for a perfectly good link.
+   *
+   * The transaction, because these three statements were three autocommits — consume the
+   * token, delete the old sessions, insert the new one. A failure between the first and
+   * the third burned a single-use token and left the operator signed out, with the only
+   * recovery being another emailed link. They are one act and now commit as one.
+   *
+   * It is NOT circular to assert the operator claim here, which is the question
+   * `getOperator` answers differently a few lines down. That read decides whether a
+   * caller IS an operator, so it must not claim to be one. This one has already been
+   * given a secret that only an operator's mailbox received, and `isPermittedOperator`
+   * gated the issuing; the claim is what lets it write the session it has earned.
+   */
+  const { transaction } = await consoleDb();
+  return transaction(async (tx) => {
+  const query = <T>(sql: string, params: unknown[]) => tx.query<T>(sql, params);
   const [row] = await query<{ user_id: string; email: string; display_name: string; role: string }>(
     `UPDATE auth_tokens t
         SET consumed_at = now()
@@ -156,6 +189,7 @@ export async function consumeMagicLink(token: string): Promise<Operator | null> 
    */
   await audit({ actor: operator.email, action: 'create', entity: 'operator_session' });
   return operator;
+  });
 }
 
 export async function getOperator(): Promise<Operator | null> {
@@ -235,7 +269,9 @@ export async function signOut(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) {
-    const { query } = await getDb();
+    // `ccn_console` holds DELETE on `sessions` and on nothing else (core migration 0040),
+    // which exists for exactly this statement and the two beside it.
+    const { query } = await consoleDb();
     await query(`DELETE FROM sessions WHERE token_hash = $1`, [hash(token)]);
   }
   jar.delete(SESSION_COOKIE);

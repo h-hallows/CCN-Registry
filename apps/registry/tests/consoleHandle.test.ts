@@ -36,12 +36,15 @@ const MAY_USE_THE_OWNER_HANDLE: Record<string, string> = {
     + ' claim, because the claim is what the answer is supposed to justify. It takes the'
     + ' raw handle in order to call withRole with NO claim — core 0042 gives ccn_console'
     + ' SELECT policies for operator sessions and operator users, so the lookup sees'
-    + ' exactly what it is entitled to. The token exchange and the sign-out delete still'
-    + ' run as the owner.',
+    + ' exactly what it is entitled to. Everything else in the file — the token exchange,'
+    + ' the link request and the sign-out delete — goes through consoleDb() as of'
+    + ' 6 December 2026, because DATABASE_URL names ccn_console and a claimless write to'
+    + ' users or auth_tokens matches no policy.',
   'app/api/health/route.ts':
-    'Readiness. It must answer when the database is broken, reads only _migrations,'
-    + ' and a claim-bearing transaction is one more thing that can fail in the path'
-    + ' whose job is to report failure.',
+    'For `handle.driver` only, which is a field and not a statement: consoleDb() hands'
+    + ' back query and transaction and nothing else, on purpose. The _migrations read'
+    + ' itself goes through consoleDb() — claimless it would return zero rows, and zero'
+    + ' rows here is not an error, it is a healthy database reported as having no schema.',
 };
 
 const DIRS = ['lib', 'app'];
@@ -107,11 +110,28 @@ describe('the owner handle is reached from three files', () => {
     const source = readFileSync(app('lib/auth.ts'), 'utf8');
     expect(source, 'getOperator should drop to ccn_console with null claims')
       .toMatch(/withRole\(handle, 'ccn_console', null/);
-    // The CALL, not the word: the comment above that lookup names consoleDb() in order
-    // to say why it is not used there, and a test that cannot tell prose from code would
-    // have to be satisfied by deleting the explanation.
-    expect(source, 'and must not use the claim-bearing handle for that read')
+    /*
+     * AND THE LOOKUP ITSELF MUST NOT BE CLAIM-BEARING. This used to assert that the
+     * whole FILE contains no `await consoleDb(`, which was true when `getOperator` was
+     * the only thing in it that touched the database under a role. As of 6 December 2026
+     * the rest of the file — the link request, the token exchange, the sign-out delete —
+     * goes through `consoleDb()`, because `DATABASE_URL` names `ccn_console` and a
+     * claimless write to `users` or `auth_tokens` matches no policy. A file-wide ban
+     * would now be a reason to leave those three on a handle that cannot write.
+     *
+     * So the rule narrows to the function it was always about: between `getOperator`'s
+     * opening brace and its closing one, there is no claim-bearing handle. Reverting
+     * that lookup to `consoleDb()` would show it every session in the table while every
+     * other test still passed, which is what this is here to stop.
+     */
+    const start = source.indexOf('export async function getOperator');
+    expect(start, 'getOperator has been renamed; this rule is about that function')
+      .toBeGreaterThan(-1);
+    const lookup = source.slice(start, source.indexOf('\nexport ', start + 1));
+    expect(lookup, 'the session lookup must not use the claim-bearing handle')
       .not.toMatch(/await consoleDb\(/);
+    expect(lookup, 'and the slice must actually contain the lookup, or it proves nothing')
+      .toMatch(/FROM sessions s JOIN users u/);
   });
 
   it('detects a file that has gone back to the owner handle', () => {

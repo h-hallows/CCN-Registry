@@ -312,10 +312,39 @@ reads the same as `getDb()` at a call site and cannot be used without the drop �
 three named exceptions. The console's reads and writes are now subject to the § 4 policy
 matrix for the first time.
 
-**What is left is `DATABASE_URL`,** and it is now the backstop rather than the mechanism:
-with the wrappers in, a call site that forgot `consoleDb()` is unprotected again, and a
-constrained connection string is what would refuse it. That needs `ccn_console` given a
-login and a password, and verifying against the live console.
+**`DATABASE_URL` is done, 6 December 2026** — the backstop rather than the mechanism: with
+the wrappers in, a call site that forgot `consoleDb()` is unprotected again, and a
+constrained connection string is what refuses it. Core migration 0045 grants the login;
+`scripts/mint-console-password.mjs` sets the password out of band and verifies the
+credential against the live database before writing it anywhere.
+
+Three things had to be fixed to get there, none of them visible from the suite:
+
+1. `ALTER ROLE … NOSUPERUSER NOBYPASSRLS` is refused outright by Supabase's `postgres`,
+   which is not a superuser — Postgres checks whether the attribute is MENTIONED. So the
+   role's posture cannot be stated in the schema and lives in `CCN-core:
+   tests/consoleRole.test.ts` instead.
+2. **The operator claim never arrived on this deployment at all.** Core sets it as a libpq
+   startup option and Supavisor drops `options`; measured on both ports, with and without.
+   Free while the owner connected — `rolbypassrls` ignores policy — and fatal under this
+   change: every statement outside `withRole` would have read zero rows, no error, blank
+   panels. `ALTER ROLE … SET "request.jwt.claims"` is refused too, because a placeholder
+   GUC needs a superuser. So the rule is that every statement carries its own claim, and
+   the three files on the raw-handle allow-list were converted: `lib/auth.ts`' link
+   request, token exchange and sign-out, and `/api/health`'s `_migrations` read.
+3. The token exchange became one transaction while it was being converted. It was three
+   autocommits — consume the token, delete old sessions, insert the new one — so a failure
+   in the middle burned a single-use link and left the operator signed out.
+
+**What is left is one paste.** The value is in the file the script wrote; setting it in
+the console's Vercel project is a dashboard action, and this machine has no Vercel
+credentials. `DIRECT_URL` stays the owner's string: migrations are DDL and this role has
+none.
+
+**The public platform cannot have the same backstop yet.** `ccn_console` would break it in
+two places — its portal and intake paths `SET LOCAL ROLE ccn_app`, which a member of no
+role cannot do, and its rate limiter deletes from `rate_limit_hits`. It needs a fourth
+role: `ccn_app`'s grants plus `DELETE` on `sessions` and `rate_limit_hits`.
 
 `ccn_app` cannot be that role. It has no GRANT on several tables the console writes, and
 the invariants file forbids giving it DELETE — correctly, since it is the role the public

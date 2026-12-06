@@ -37,15 +37,40 @@ If that fails on `CREATE TRIGGER`, the migration is going through the transactio
 Set `DIRECT_URL` to the session pooler or direct connection on **port 5432**, not 6543.
 `README.md` has the long version of why.
 
-Then run `scripts/sql/app-role.sql` in the Supabase SQL editor and point the application
-at that role. A table owner bypasses row level security, so the application must not own
-the schema.
+Then give the console's own role a password and point `DATABASE_URL` at it:
+
+```
+node scripts/mint-console-password.mjs --out ~/ccn-console-url.txt
+```
+
+That writes one line, mode 600, which is the value for `DATABASE_URL` in the console's
+Vercel project. It proves the credential before it writes it: connects as `ccn_console`,
+reads `households`, `_migrations`, `users` and `auth_tokens` under the operator claim,
+reads **nothing** without one, is refused `DELETE` on `disclosures`, and is allowed
+`DELETE` on `sessions`. If any of those fail it writes no file and tells you not to change
+anything.
+
+`DIRECT_URL` stays the owner's string. Migrations are DDL and this role has none, which
+is the point of it — `scripts/sql/app-role.sql` documents the role matrix and is not run.
+
+A table owner bypasses row level security and Supabase's `postgres` also holds
+`rolbypassrls`, so the application must not connect as it. Core `INVARIANTS.md` I16 is
+the long version, including why the operator claim never arrived on this deployment and
+what that would have done the moment this step was taken.
 
 ## 2. The public site project
 
 Copy the **pooled** connection string from the console project into this one as
 `DATABASE_URL`, with `?sslmode=require`. One database, two projects: the public site
 owns no schema and never migrates.
+
+**The owner's string, not the console's.** `ccn_console` is the wrong role for this
+project and would take it down: its portal and intake paths issue `SET LOCAL ROLE
+ccn_app`, which a role that is a member of nothing cannot do, and
+`CCN-external: lib/rateLimit.ts` deletes from `rate_limit_hits`, where `ccn_console` may
+delete from `sessions` alone. The platform needs a fourth role of its own — `ccn_app`'s
+grants plus `DELETE` on `sessions` — and until it has one it connects as the owner.
+Core `INVARIANTS.md` I16 records it as the open half of this.
 
 `CCN-external/.env.example` is the full list of variables with what each one does unset.
 These are the ones that decide whether the site is V1:

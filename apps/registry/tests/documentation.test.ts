@@ -120,6 +120,11 @@ describe('every variable the console reads is written down somewhere', () => {
       + 'Postgres, so it arrives in .env.supabase rather than being typed. '
       + "scripts/console-env.mjs reads it as a candidate alongside DATABASE_URL; core's "
       + 'own env resolution already accepts it. An operator sets DATABASE_URL.',
+    POSTGRES_URL_NON_POOLING: 'the name Vercel gives the SESSION connection for a '
+      + 'marketplace Postgres, so it arrives in .env.supabase rather than being typed. '
+      + 'scripts/mint-console-password.mjs insists on it because ALTER ROLE is refused '
+      + 'through the transaction pooler on 6543, and migrations need it for the same '
+      + "reason. An operator sets DATABASE_URL and, for a managed database, DIRECT_URL.",
     NODE_EXTRA_CA_CERTS: 'scripts/operator-link.mjs sets it to the Supabase root CA '
       + 'shipped in this repository before it spawns its child, because the pooler is '
       + 'signed by an authority Node has never heard of and the alternative going '

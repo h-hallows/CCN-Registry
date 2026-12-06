@@ -31,6 +31,7 @@
  * wrong, which is what you already knew.
  */
 import { getDb } from '@h-hallows/core/db';
+import { consoleDb } from '@/lib/consoleDb';
 import { ConfigError, describeEnvPresence } from '@h-hallows/core/env';
 import { fingerprint } from '@/lib/schemaFingerprint';
 
@@ -80,8 +81,29 @@ export async function GET(): Promise<Response> {
   let body: Health;
 
   try {
+    /*
+     * THE OPERATOR CLAIM, AND WITHOUT IT THIS ROUTE LIES.
+     *
+     * This read used to be on the owner's handle, excepted from the `consoleDb()` rule on
+     * the argument that readiness should not depend on a claim-bearing transaction, since
+     * that is one more thing to fail in the path whose job is to report failure. That
+     * argument inverts once `DATABASE_URL` names `ccn_console`: `_migrations` is subject
+     * to `operator_all FOR ALL USING (is_operator())` like every other table, so a
+     * claimless read returns ZERO ROWS rather than an error — and zero rows is not an
+     * error here, it is `applied: []`, which this route reports as a schema with every
+     * migration pending. A readiness endpoint that says the schema is missing on a
+     * perfectly healthy database is worse than one that fails loudly.
+     *
+     * The original worry is still answered: a transaction that cannot be opened throws,
+     * the `.catch` below turns that into `null`, and `null` is reported as `absent` with
+     * the detail line. Failure still reports as failure — it just has to be real failure.
+     */
+    // The raw handle for `driver` — a field, not a statement — and the wrapped one for
+    // the read. `consoleDb()` hands back `query` and `transaction` and nothing else,
+    // which is deliberate: it is a way to issue statements, not a way to hold a handle.
     const handle = await getDb();
-    const applied = await handle
+    const db = await consoleDb();
+    const applied = await db
       .query<{ name: string }>(`SELECT name FROM _migrations ORDER BY name`)
       .then((rows) => rows.map((r) => r.name))
       .catch(() => null);
