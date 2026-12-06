@@ -131,8 +131,15 @@ export async function getToday(ctx: AuditContext, today = new Date()): Promise<T
        FROM disclosures d
        JOIN cases c ON c.id = d.case_id
        JOIN households h ON h.id = c.household_id
+      -- c.deleted_at IS NULL was missing here and present in the two sibling reads on
+      -- this same screen. Without it the bucket counts work on a case no other screen
+      -- will show — getCase filters, so the row's own link reaches notFound() — and
+      -- there is no action that can clear it.
       WHERE d.written_sent_on IS NULL
-      ORDER BY d.written_due_on`,
+        AND c.deleted_at IS NULL
+      -- Ordered to the day and then to the row. Two disclosures due the same day is
+      -- ordinary, and this list is presented as the order to work in.
+      ORDER BY d.written_due_on, d.id`,
   );
   const writtenDue: TodayInput['writtenDue'] = writtenRows.map((r) => ({
     disclosureId: String(r.id),

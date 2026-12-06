@@ -236,6 +236,26 @@ export async function upsertCredential(
 
   const handle = await consoleDb();
   return handle.transaction(async (tx) => {
+    /*
+     * THE AUDIT ROW GOES IN WITH THE CREDENTIAL, which it did not.
+     *
+     * This was `handle.transaction(...).then(result => audit(...))` — the audit written
+     * AFTER the commit, on its own connection. `lib/audit.ts` states the rule it broke:
+     * "a write that matters should go in with the row it is about". The failure mode is
+     * specific rather than theoretical: the audit insert throws, `upsertCredentialAction`
+     * catches it and returns `fail(...)`, and the operator reads an error for a credential
+     * that IS committed. They re-enter it — a second `credential_events` row and a second
+     * audit row for one renewal — or they believe the nurse is still ineligible and leave
+     * a case uncovered.
+     */
+    const auditCredential = (credentialId: string, renewed: boolean) => audit({
+      ...ctx,
+      action: renewed ? 'update' : 'create',
+      entity: 'credential',
+      entityId: credentialId,
+      diff: { type: input.type, expiresOn: input.expiresOn, verifiedOn: input.verifiedOn },
+    }, tx);
+
     const [existing] = await tx.query<{
       id: string; expires_on: string | null; verified_on: string;
     }>(
@@ -265,6 +285,7 @@ export async function upsertCredential(
           asDate(existing.verified_on), input.verifiedOn, input.notes ?? null],
       );
       await emit('credential_renewed', { providerId: input.providerId }, { type: input.type }, tx);
+      await auditCredential(existing.id, true);
       return { credentialId: existing.id, renewed: true };
     }
 
@@ -287,16 +308,8 @@ export async function upsertCredential(
        VALUES ($1, $2, $3, $4, $5)`,
       [created.id, ctx.actor, input.expiresOn ?? null, input.verifiedOn, input.notes ?? null],
     );
+    await auditCredential(created.id, false);
     return { credentialId: created.id, renewed: false };
-  }).then(async (result) => {
-    await audit({
-      ...ctx,
-      action: result.renewed ? 'update' : 'create',
-      entity: 'credential',
-      entityId: result.credentialId,
-      diff: { type: input.type, expiresOn: input.expiresOn, verifiedOn: input.verifiedOn },
-    });
-    return result;
   });
 }
 
@@ -314,17 +327,31 @@ export async function setProviderStatedRate(
   if (statedBy !== 'provider') {
     throw new Error('I5: a provider rate may only be recorded as stated by the provider.');
   }
-  const { query } = await consoleDb();
-  const [before] = await query<{ rate_hourly: string | null; rate_notes: string | null }>(
-    `SELECT rate_hourly, rate_notes FROM providers WHERE id = $1`, [providerId],
-  );
-  await query(
-    `UPDATE providers SET rate_hourly = $2, rate_notes = $3, updated_at = now() WHERE id = $1`,
-    [providerId, rateHourly, rateNotes],
-  );
-  await audit({
-    ...ctx, action: 'update', entity: 'provider', entityId: providerId,
-    diff: diffOf(before ?? {}, { rate_hourly: rateHourly, rate_notes: rateNotes }),
+  /*
+   * ONE TRANSACTION, AND THE BEFORE-READ TAKES THE LOCK.
+   *
+   * This was three autocommitted statements — read the before-state, update, insert the
+   * audit row — which is the shape every other mutation in this console wraps. Two tabs
+   * both read `rate_hourly` as the old value, both update, and the audit log then records
+   * two transitions FROM a value only one of them saw. And if the audit insert failed,
+   * the rate was already changed with nothing saying who changed it, on a column I5 says
+   * may only ever be written from what the provider stated.
+   */
+  const handle = await consoleDb();
+  await handle.transaction(async (tx) => {
+    const [before] = await tx.query<{ rate_hourly: string | null; rate_notes: string | null }>(
+      `SELECT rate_hourly, rate_notes FROM providers WHERE id = $1 FOR UPDATE`,
+      [providerId],
+    );
+    await tx.query(
+      `UPDATE providers SET rate_hourly = $2, rate_notes = $3, updated_at = now()
+        WHERE id = $1`,
+      [providerId, rateHourly, rateNotes],
+    );
+    await audit({
+      ...ctx, action: 'update', entity: 'provider', entityId: providerId,
+      diff: diffOf(before ?? {}, { rate_hourly: rateHourly, rate_notes: rateNotes }),
+    }, tx);
   });
 }
 
@@ -338,17 +365,27 @@ export async function setProviderReferralStatus(
   status: 'active' | 'inactive' | 'do_not_refer',
   note: string,
 ): Promise<void> {
-  const { query } = await consoleDb();
-  const [before] = await query<{ status: string }>(
-    `SELECT status FROM providers WHERE id = $1`, [providerId],
-  );
-  await query(
-    `UPDATE providers SET status = $2, notes = COALESCE(notes || E'\\n', '') || $3, updated_at = now()
-      WHERE id = $1`,
-    [providerId, status, `[${new Date().toISOString().slice(0, 10)}] status -> ${status}: ${note}`],
-  );
-  await audit({
-    ...ctx, action: 'update', entity: 'provider', entityId: providerId,
-    diff: diffOf({ status: before?.status }, { status }),
+  /*
+   * ONE TRANSACTION, AND THE BEFORE-READ TAKES THE LOCK. Same rule as
+   * `setProviderStatedRate` above, and the stakes are higher: `providers.status` is the
+   * column I4 is about — the registry's only lever is to stop referring — and the note
+   * append ran twice as well, so the record of why showed two entries for one decision.
+   * An audit insert that failed left the status changed with nothing saying who did it.
+   */
+  const handle = await consoleDb();
+  await handle.transaction(async (tx) => {
+    const [before] = await tx.query<{ status: string }>(
+      `SELECT status FROM providers WHERE id = $1 FOR UPDATE`, [providerId],
+    );
+    await tx.query(
+      `UPDATE providers SET status = $2, notes = COALESCE(notes || E'\\n', '') || $3,
+              updated_at = now()
+        WHERE id = $1`,
+      [providerId, status, `[${new Date().toISOString().slice(0, 10)}] status -> ${status}: ${note}`],
+    );
+    await audit({
+      ...ctx, action: 'update', entity: 'provider', entityId: providerId,
+      diff: diffOf({ status: before?.status }, { status }),
+    }, tx);
   });
 }

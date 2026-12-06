@@ -160,7 +160,7 @@ export async function recentlyHandled(
        FROM inquiries i
        LEFT JOIN referral_partners p ON p.id = i.partner_id
       WHERE i.handled_at IS NOT NULL
-      ORDER BY i.handled_at DESC
+      ORDER BY i.handled_at DESC, i.id
       LIMIT $1`,
     [limit],
   );

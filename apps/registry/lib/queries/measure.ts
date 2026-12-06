@@ -591,7 +591,7 @@ export async function failures(ctx: AuditContext, limit = 50): Promise<FailureRo
        FROM service_failures f
        JOIN cases c ON c.id = f.case_id
        JOIN households h ON h.id = c.household_id
-      ORDER BY f.on_date DESC
+      ORDER BY f.on_date DESC, f.id
       LIMIT ${limit}`,
   );
 

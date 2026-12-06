@@ -117,7 +117,7 @@ export async function listReviewedSubmissions(
        JOIN providers p ON p.id = s.provider_id
        LEFT JOIN documents d ON d.id = s.document_id AND d.redacted_at IS NULL
       WHERE s.state <> 'submitted'
-      ORDER BY s.reviewed_at DESC
+      ORDER BY s.reviewed_at DESC, s.id
       LIMIT $1`,
     [limit],
   );

@@ -68,7 +68,7 @@ const DUPLICATE_JOIN = `
              AND p.license_number IS NOT NULL
              AND lower(p.license_number) = lower(a.license_number))
          OR lower(p.full_name) = lower(a.full_name))
-     ORDER BY (p.license_number IS NOT NULL) DESC
+     ORDER BY (p.license_number IS NOT NULL) DESC, p.created_at, p.id
      LIMIT 1
   ) d ON true`;
 
@@ -135,7 +135,7 @@ export async function recentlyDecidedApplications(
     `SELECT ${COLUMNS}
        FROM provider_applications a ${DUPLICATE_JOIN}
       WHERE a.handled_at IS NOT NULL
-      ORDER BY a.handled_at DESC
+      ORDER BY a.handled_at DESC, a.id
       LIMIT $1`,
     [limit],
   );

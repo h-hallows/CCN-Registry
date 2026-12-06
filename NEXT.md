@@ -341,6 +341,59 @@ the console's Vercel project is a dashboard action, and this machine has no Verc
 credentials. `DIRECT_URL` stays the owner's string: migrations are DDL and this role has
 none.
 
+
+## What the eight-category review of 6 December found, and what is left of it
+
+Eight reviewers over the three repositories and both live deployments. Closed the same
+day: the § 1812.533(c) recorder (it could not write a row at all, and its test was a text
+search), the § 1812.533(b)(4) complaint-contacts gate, `/cases` reporting a disclosure as
+sent from a last-writer-wins copy, both name sweeps that were anchored at the front and
+refused almost nothing, `ccn-lint` never having run over core, the three definitions of
+"the fee schedule in force", the redaction write with no guard on the row, two provider
+writers without a transaction, thirteen untied `ORDER BY … LIMIT`s, `/today`'s
+soft-deleted bucket, and the provider audit trail's missing truncation note.
+
+**Still open, in the order I would take them:**
+
+1. **The whole roster loads on every console page view**, and again per provider named on
+   the page: `lib/queries/providers.ts` `getProviderWithStanding` answers "one provider by
+   id" by loading all of them. A case screen with three alternates does it five times.
+   Give it its own three statements with `WHERE p.id = $1`, and wrap the layout's
+   `getToday` in React `cache()`.
+2. **Pool of 8 against ~16 concurrent transactions in one page view**, with
+   `connectionTimeoutMillis` unset, so saturation presents as the page hanging rather than
+   as an error. Raise `max`, set the timeout and a `statement_timeout`, and let a page's
+   panels share one transaction.
+3. **Magic-link origins are built from the request `Host` header** —
+   `apps/registry/app/login/page.tsx` and `CCN-external/app/login/page.tsx`. Both repos
+   already hold `CONSOLE_URL` / `PORTAL_URL` for exactly this, and
+   `lib/domain/portalAccess.ts` already refuses to mint a link without one.
+4. **`CCN-external/lib/portalDb.ts` `forEligibilityCheck` is an operator handle** — it
+   sets `ccn_app` AND the operator claim, so inside it there is no row restriction and no
+   table restriction but DELETE. Nothing request-reachable abuses it today.
+5. **Unauthenticated POST bodies are unbounded** (`CCN-external/lib/intakeResponse.ts`),
+   into a `zod` version with a memory-exhaustion advisory, and the rate limiter fails open
+   on a database error.
+6. **`/compliance` full-scans five tables per view** through core's NOT VALID constraint
+   view, and `/audit` reads the whole log three times while the log grows ~19 rows per
+   case-screen view.
+7. **~50 test fixtures take the calendar date from the server clock** — the defect
+   `CCN-core/src/testing/sqlClock.ts` exists for — because all three sweeps exclude
+   `tests/`.
+8. **`actions.ts` is 1,910 lines**, and what blocks the split is a 17-branch error
+   allow-list in which every branch is dead code. One `OperatorError` base class replaces
+   seventeen imports.
+9. **No CSP on either deployment**; HSTS comes from Vercel rather than from code.
+10. **A stale core pin is detectable by nobody**: both `corePin` tests compare three things
+    `npm install` makes consistent by construction. One `git ls-remote --tags` step would
+    see it.
+
+And the public site, which is business facts rather than code: there is no way to contact
+the business while seven screens tell the visitor to call; `/pricing` renders build notes
+in red and contains no number; three pages contradict each other on whether rates are
+published; `/privacy` has five `PENDING` blocks including the address a CCPA request goes
+to; `/login` renders outside the marketing layout with no navigation.
+
 **The public platform cannot have the same backstop yet.** `ccn_console` would break it in
 two places — its portal and intake paths `SET LOCAL ROLE ccn_app`, which a member of no
 role cannot do, and its rate limiter deletes from `rate_limit_hits`. It needs a fourth

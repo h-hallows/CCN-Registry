@@ -193,7 +193,7 @@ export async function attributionDisagreements(
        * prevent happening one layer down.
        */
       WHERE i.partner_id IS DISTINCT FROM h.partner_id
-      ORDER BY i.received_at DESC
+      ORDER BY i.received_at DESC, i.id
       LIMIT 50`,
   );
 
@@ -439,7 +439,7 @@ export async function unattributedReferrals(
          ON lower(p.email) = lower(i.referrer ->> 'partnerEmail')
       WHERE i.partner_id IS NULL
         AND i.referrer IS NOT NULL
-      ORDER BY i.received_at DESC
+      ORDER BY i.received_at DESC, i.id
       LIMIT 50`,
   );
 

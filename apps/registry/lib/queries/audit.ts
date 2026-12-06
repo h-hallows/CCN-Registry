@@ -142,7 +142,10 @@ export async function householdTrail(
     householdId,
     householdName: household.display_name,
     rows: rows.slice(0, TRAIL_LIMIT),
-    readers: summarise(rows),
+    // Sliced first. `trail` fetches TRAIL_LIMIT + 1 to detect truncation, and handing the
+    // probe row to `summarise` made the per-actor counts one higher than the table they
+    // sit above can account for.
+    readers: summarise(rows.slice(0, TRAIL_LIMIT)),
     truncatedAt: rows.length > TRAIL_LIMIT ? TRAIL_LIMIT : null,
   };
 }
@@ -172,7 +175,7 @@ export async function providerTrail(
     providerId,
     providerName: provider.full_name,
     rows: rows.slice(0, TRAIL_LIMIT),
-    readers: summarise(rows),
+    readers: summarise(rows.slice(0, TRAIL_LIMIT)),
     truncatedAt: rows.length > TRAIL_LIMIT ? TRAIL_LIMIT : null,
   };
 }
@@ -373,7 +376,7 @@ export async function householdChoices(): Promise<{ id: string; name: string }[]
   const { query } = await consoleDb();
   const rows = await query<{ id: string; display_name: string }>(
     `SELECT id, display_name FROM households
-      WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`,
+      WHERE deleted_at IS NULL ORDER BY created_at DESC, id LIMIT 200`,
   );
   return rows.map((r) => ({ id: r.id, name: r.display_name }));
 }
@@ -382,7 +385,7 @@ export async function providerChoices(): Promise<{ id: string; name: string }[]>
   const { query } = await consoleDb();
   const rows = await query<{ id: string; full_name: string }>(
     `SELECT id, full_name FROM providers
-      WHERE deleted_at IS NULL ORDER BY full_name LIMIT 300`,
+      WHERE deleted_at IS NULL ORDER BY full_name, id LIMIT 300`,
   );
   return rows.map((r) => ({ id: r.id, name: r.full_name }));
 }

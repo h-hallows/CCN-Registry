@@ -186,3 +186,103 @@ describe('who has been given it', () => {
     })).rejects.toThrow(/covers nurses/);
   });
 });
+
+describe('two schedules effective the same day', () => {
+  /*
+   * FOUND BY REVIEW. `fee_schedules.version` is UNIQUE and `effective_from` is NOT, and
+   * the documented workflow produces the tie: a schedule is never edited, it is "posted
+   * and superseded", and the only database check is the seven-day embargo. So v4 and v5
+   * both effective 1 December — v5 the corrected re-post — is ordinary.
+   *
+   * Three definitions of "in force" then disagreed. `nurseDeliveries` ordered by
+   * `effective_from DESC` with NO tiebreak; `feeScheduleHistory` called every row of the
+   * tie in force; `statutoryFacts` was the only correct one. The screen named v5 and
+   * `missing_current` was computed against v4, so a nurse given v5 rendered in critical
+   * red as not having the current schedule — and the "record delivery" the screen offered
+   * violated `unique(provider_id, schedule_id)`, so the queue could not be cleared.
+   */
+  let lower = 0;
+  let higher = 0;
+  let higherId = '';
+
+  beforeAll(async () => {
+    /*
+     * TIME IS STOOD DOWN FOR THE FIXTURE, and the two failed attempts before this are
+     * the reason, both of them the schema being right:
+     *
+     *   - `postFeeSchedule` cannot produce a schedule that is IN FORCE. § 1812.527 is
+     *     seven days of notice, so the earliest effective date it accepts is
+     *     today + EMBARGO_DAYS.
+     *   - Posting two and bringing them forward is refused: "a posted fee schedule is
+     *     immutable; post a new version with its own notice period" (core 0035).
+     *   - And a backdated `posted_at` does not help either, because 0035's guard assigns
+     *     `NEW.posted_at := now()` on INSERT and never accepts the caller's — which is
+     *     the entire point of that migration.
+     *
+     * So the only way to have a schedule in force is for a week to pass. The guard is
+     * disabled for the two inserts, exactly as `partners.test.ts` stands down the
+     * one-sender triggers to model a state written from outside this console. What is
+     * under test is the READ: which of two schedules effective the same day is in force.
+     */
+    const highest = await one<{ max: number }>(
+      `SELECT coalesce(max(version), 0)::int AS max FROM fee_schedules`);
+    lower = Number(highest.max) + 1;
+    higher = lower + 1;
+    const insert = async (version: number, pct: number) => {
+      const [row] = await db.query<{ id: string }>(
+        `INSERT INTO fee_schedules
+           (version, max_fee_pct, payment_terms, body, posted_at, effective_from)
+         VALUES ($1::int, $2, $3, $4, now() - interval '30 days',
+                 (now() AT TIME ZONE 'America/Los_Angeles')::date)
+         RETURNING id`,
+        [version, pct, 'Net 15', BODY]);
+      return row!.id;
+    };
+
+    await db.query(`ALTER TABLE fee_schedules DISABLE TRIGGER trg_fee_schedule_guard`);
+    try {
+      await insert(lower, 17);
+      higherId = await insert(higher, 19);
+    } finally {
+      await db.query(`ALTER TABLE fee_schedules ENABLE TRIGGER trg_fee_schedule_guard`);
+    }
+  });
+
+  it('puts exactly one of them in force, and it is the higher version', async () => {
+    const history = await feeScheduleHistory(TEST_CTX);
+    const live = history.filter((s) => s.inForce);
+    expect(live.map((s) => s.version), 'one schedule is in force, not every row of a tie')
+      .toEqual([higher]);
+  });
+
+  it('and the delivery queue agrees with the screen about which one that is', async () => {
+    /*
+     * The assertion that was impossible before: a nurse given the higher version must not
+     * read as missing the current schedule. Under the untied ORDER BY this depended on
+     * the plan, and when it resolved to the lower version the queue could not be cleared
+     * at all — the form submitted the id the screen named and the unique index refused it.
+     */
+    const [nurse] = await db.query<{ id: string }>(
+      `SELECT id FROM providers
+        WHERE type IN ('RN','LVN') AND deleted_at IS NULL AND status = 'active'
+        ORDER BY created_at, id LIMIT 1`);
+    await recordFeeScheduleDelivery(TEST_CTX, {
+      providerId: nurse!.id, scheduleId: higherId, deliveredOn: inDays(0),
+      beforeInterview: true,
+    });
+
+    const rows = await nurseDeliveries(TEST_CTX);
+    const mine = rows.find((r) => r.providerId === nurse!.id);
+    expect(mine, 'the nurse must be on the delivery screen').toBeTruthy();
+    expect(mine!.missingCurrent,
+      'given the schedule the screen calls current, the nurse is not missing it')
+      .toBe(false);
+    expect(mine!.deliveredVersion).toBe(higher);
+  });
+
+  it('and so does the § 1812.533(b)(1) ceiling the fee is checked against', async () => {
+    const { postedFeeMaximum } = await import('@/lib/queries/statutoryFacts');
+    const live = await postedFeeMaximum();
+    expect(live!.version, 'three modules, one definition').toBe(higher);
+  });
+});

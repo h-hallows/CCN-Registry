@@ -18,6 +18,7 @@
  * and an editable row makes the posted date a claim rather than a record.
  */
 import { consoleDb } from '@/lib/consoleDb';
+import { IN_FORCE_SCHEDULE, IN_FORCE_SCHEDULE_CTE } from '@/lib/queries/feeScheduleSql';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { addDays, civilLA, daysBetween, formatISODate, parseISODate } from '@h-hallows/core/domain';
 
@@ -60,17 +61,18 @@ export async function feeScheduleHistory(ctx: AuditContext): Promise<FeeSchedule
      * California. Deciding it from a UTC date showed a schedule as live up to eight
      * hours early on the one screen that exists to make the embargo auditable.
      */
-    `WITH live AS (
-       SELECT max(effective_from) AS on_date FROM fee_schedules
-        WHERE effective_from <= (now() AT TIME ZONE 'America/Los_Angeles')::date
-     )
+    `WITH ${IN_FORCE_SCHEDULE_CTE}
      SELECT s.id, s.version, s.max_fee_pct::text, s.payment_terms, s.body,
             (s.posted_at AT TIME ZONE 'America/Los_Angeles')::date::text AS posted_on,
             s.effective_from::text,
-            -- Coalesced: with nothing yet in force the subquery is NULL, and
-            -- comparing to NULL yields NULL rather than false, which reaches the
-            -- screen as a schedule that is neither live nor upcoming.
-            coalesce(s.effective_from = (SELECT on_date FROM live), false) AS in_force,
+            -- ONE ROW, BY ID. This compared effective_from to max(effective_from),
+            -- which is true for EVERY row of a tie — so two schedules effective the same
+            -- day both badged "in force" and find(s => s.inForce) took whichever came
+            -- first. The in-force schedule is a single row and this now asks for it by
+            -- identity. Still coalesced: with nothing in force the subquery is NULL, and
+            -- comparing to NULL yields NULL rather than false, which reaches the screen
+            -- as a schedule that is neither live nor upcoming.
+            coalesce(s.id = (SELECT id FROM in_force_schedule), false) AS in_force,
             (s.effective_from > (now() AT TIME ZONE 'America/Los_Angeles')::date) AS upcoming,
             (SELECT count(*)::text FROM fee_schedule_deliveries d
               WHERE d.schedule_id = s.id) AS delivered_to
@@ -195,11 +197,7 @@ export async function nurseDeliveries(ctx: AuditContext): Promise<NurseDelivery[
     delivered_version: number | null; delivered_on: string | null;
     before_interview: boolean | null; missing_current: boolean;
   }>(
-    `WITH current AS (
-       SELECT id FROM fee_schedules
-        WHERE effective_from <= (now() AT TIME ZONE 'America/Los_Angeles')::date
-        ORDER BY effective_from DESC LIMIT 1
-     )
+    `WITH ${IN_FORCE_SCHEDULE_CTE}
      SELECT p.id AS provider_id, p.full_name, p.type::text AS type,
             p.status::text AS status,
             latest.version AS delivered_version,
@@ -207,7 +205,8 @@ export async function nurseDeliveries(ctx: AuditContext): Promise<NurseDelivery[
             latest.before_interview,
             NOT EXISTS (
               SELECT 1 FROM fee_schedule_deliveries d
-               WHERE d.provider_id = p.id AND d.schedule_id = (SELECT id FROM current)
+               WHERE d.provider_id = p.id
+                 AND d.schedule_id = (SELECT id FROM in_force_schedule)
             ) AS missing_current
        FROM providers p
        LEFT JOIN LATERAL (

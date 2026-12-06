@@ -252,7 +252,7 @@ async function fileDocumentInternal(
       `SELECT id FROM documents
         WHERE sha256_hex = $1 AND ${COLUMN[input.subject.kind]} = $2
           AND redacted_at IS NULL
-        ORDER BY uploaded_at LIMIT 1`,
+        ORDER BY uploaded_at, id LIMIT 1`,
       [sha256Hex, input.subject.id],
     );
 
@@ -376,8 +376,16 @@ export async function setDocumentVisibility(
       throw new DocumentError(visible ? 'Already shared.' : 'Already not shared.');
     }
 
-    await tx.query(
-      `UPDATE documents SET visible_to_subject = $2 WHERE id = $1`, [id, visible]);
+    // Same rule as `redactDocument` below, milder consequence: without the predicate on
+    // the write, two submissions both pass the read's guard and produce two timeline
+    // entries and two audit rows claiming one state change.
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE documents SET visible_to_subject = $2
+        WHERE id = $1 AND visible_to_subject IS DISTINCT FROM $2
+      RETURNING id`, [id, visible]);
+    if (updated.length === 0) {
+      throw new DocumentError(visible ? 'Already shared.' : 'Already not shared.');
+    }
 
     const subject: Subject | null = doc.case_id
       ? { kind: 'case', id: doc.case_id }
@@ -428,12 +436,29 @@ export async function redactDocument(
     if (!doc) throw new DocumentError('That document does not exist.');
     if (doc.redacted_at) throw new DocumentError('That document is already redacted.');
 
-    await tx.query(
+    /*
+     * `AND redacted_at IS NULL` ON THE WRITE, not only on the read above it.
+     *
+     * The SELECT is not a lock — no FOR UPDATE — so two submissions of the redaction form
+     * both pass the guard under READ COMMITTED, the second blocks on the row lock, and
+     * then applies to the already-redacted row: `redacted_by` and `redaction_reason`
+     * overwritten, a second timeline entry, a second audit row. This is the console's
+     * only destructive act, and who redacted a document and why is precisely what the
+     * record is supposed to preserve.
+     *
+     * Every sibling writer in this console already guards the write this way —
+     * `revokeConsent`, and `withdrawAdvertisement`, whose comment says it exists so "a
+     * second attempt matches nothing rather than quietly overwriting". Zero rows is
+     * therefore the same answer as the read's, and raised the same way.
+     */
+    const updated = await tx.query<{ id: string }>(
       `UPDATE documents
           SET redacted_at = now(), redacted_by = $2, redaction_reason = $3, bytes = NULL
-        WHERE id = $1`,
+        WHERE id = $1 AND redacted_at IS NULL
+      RETURNING id`,
       [id, ctx.actor, reason.trim()],
     );
+    if (updated.length === 0) throw new DocumentError('That document is already redacted.');
 
     const subject: Subject | null = doc.case_id
       ? { kind: 'case', id: doc.case_id }

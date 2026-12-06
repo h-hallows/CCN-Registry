@@ -69,7 +69,7 @@ export default async function ProviderPage({
     `SELECT e.at, c.type AS label, e.actor, e.prev_expires_on, e.new_expires_on, e.note
        FROM credential_events e JOIN credentials c ON c.id = e.credential_id
       WHERE c.provider_id = $1
-      ORDER BY e.at DESC
+      ORDER BY e.at DESC, e.id
       LIMIT 40`,
     [providerId],
   );

@@ -21,8 +21,27 @@ export interface CaseListRow {
   endsOn: string | null;
   primaryProviderName: string | null;
   createdAt: string;
-  writtenDueOn: string | null;
-  writtenSentOn: string | null;
+  /**
+   * § 1812.5095(f), DERIVED FROM `disclosures` AND NOT FROM `cases`.
+   *
+   * These used to be `cases.written_due_on` and `cases.written_sent_on` — a per-case copy
+   * that `lib/domain/referral.ts` overwrites for ANY disclosure marked sent, while
+   * `/today` and `/compliance` read the `disclosures` rows themselves. `makeReferral`
+   * supports a second referral on a live case and says so in its own comment, so a case
+   * with two outstanding statements is the ordinary case and not an edge.
+   *
+   * What that produced: nurse A referred, her statement never sent; nurse B referred
+   * later and hers sent; `cases.written_sent_on` now holds B's date, and the only screen
+   * that surveys the whole book showed the case as done in grey while `/compliance`
+   * showed it overdue. The breach was invisible on the screen an operator scans.
+   *
+   * `outstandingWrittenDueOn` is the EARLIEST unsent statement's due date, so the oldest
+   * breach is the one that surfaces. `lastWrittenSentOn` is only meaningful once nothing
+   * is outstanding.
+   */
+  outstandingWrittenDueOn: string | null;
+  lastWrittenSentOn: string | null;
+  writtenStatementCount: number;
 }
 
 export interface HouseholdDetail {
@@ -137,7 +156,17 @@ export async function listCases(
   const { query } = await consoleDb();
   const rows = await query(
     `SELECT c.id, c.status, c.care, c.urgency, c.hours_per_week, c.starts_on, c.ends_on,
-            c.created_at, c.written_due_on, c.written_sent_on,
+            c.created_at,
+            -- The oldest statement still owed, which is the one that matters. A case may
+            -- have several disclosures, and cases.written_sent_on holds whichever was
+            -- touched last, which is how a breach came to read as "sent" here.
+            (SELECT min(d.written_due_on) FROM disclosures d
+              WHERE d.case_id = c.id AND d.written_sent_on IS NULL)
+              AS outstanding_written_due_on,
+            (SELECT max(d.written_sent_on) FROM disclosures d WHERE d.case_id = c.id)
+              AS last_written_sent_on,
+            (SELECT count(*)::int FROM disclosures d WHERE d.case_id = c.id)
+              AS written_statement_count,
             h.id AS household_id, h.display_name, h.cr_area,
             p.full_name AS primary_provider_name
        FROM cases c
@@ -162,8 +191,9 @@ export async function listCases(
     endsOn: asDate(r.ends_on),
     primaryProviderName: (r.primary_provider_name as string) ?? null,
     createdAt: asTimestamp(r.created_at),
-    writtenDueOn: asDate(r.written_due_on),
-    writtenSentOn: asDate(r.written_sent_on),
+    outstandingWrittenDueOn: asDate(r.outstanding_written_due_on),
+    lastWrittenSentOn: asDate(r.last_written_sent_on),
+    writtenStatementCount: Number(r.written_statement_count ?? 0),
   }));
 }
 

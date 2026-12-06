@@ -242,7 +242,9 @@ export async function register(
        JOIN cases c     ON c.id = a.case_id
        ${clause}
       GROUP BY a.referral_id, r.referred_at
-      ORDER BY r.referred_at DESC
+      -- Tied on the grouped key, not on r.id: this is an aggregate, so the tiebreak has
+      -- to be something GROUP BY already names. a.referral_id is one row per group.
+      ORDER BY r.referred_at DESC, a.referral_id
       LIMIT ${Math.max(1, Math.min(limit ?? REGISTER_LIMIT, REGISTER_LIMIT))}`,
     params,
   );

@@ -265,6 +265,20 @@ export default async function AuditPage({
               </table>
             </div>
           )}
+            {/*
+              * THE SAME NOTE AS THE HOUSEHOLD TRAIL ABOVE, which this section did not
+              * have. `providerTrail` computes `truncatedAt` and nothing rendered it, so
+              * the heading said "400 entries" flat. Every /roster view writes audit rows,
+              * so an active provider passes 400 within weeks — and an operator asked who
+              * looked at this nurse before the complaint reads the oldest row on the page
+              * as the beginning of the record. The household section two above tells them
+              * the truth in the same situation.
+              */}
+            {provider.truncatedAt ? (
+              <p className="border-t hair px-4 py-3 text-xs" style={{ color: 'var(--ink-faint)' }}>
+                Showing the most recent {provider.truncatedAt}. There are more.
+              </p>
+            ) : null}
         </Section>
       ) : null}
 

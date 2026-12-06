@@ -725,3 +725,78 @@ describe('I12 — the referral transaction refuses an ineligible provider', () =
       }
     });
 });
+
+describe('§ 1812.5095(f) — /cases reports the statement from the disclosures', () => {
+  /*
+   * FOUND BY REVIEW. `/cases` rendered its written-statement column from
+   * `cases.written_sent_on`, a per-case copy that `markWrittenStatementSent` overwrites
+   * for ANY disclosure on the case — while `/today` and `/compliance` read the
+   * `disclosures` rows themselves. `makeReferral` supports a second referral on a live
+   * case and says so in its own comment, so two open statements is the ordinary case.
+   *
+   * The state that produced: nurse A's statement never sent, nurse B's sent, and the only
+   * screen that surveys the whole book showing the case as "sent" in grey while
+   * /compliance showed it overdue. $2,500 a violation, invisible on the survey screen.
+   */
+  it('shows a case as owing a statement while an older one is unsent', async () => {
+    const { listCases } = await import('@/lib/queries/cases');
+
+    // A case with two disclosures: the first unsent, the second sent. Written directly,
+    // because what is under test is the READ — the console's own writer is what produced
+    // this state in the first place.
+    const caseId = await caseIdWhere(db, `c.status = 'referred'`);
+    const [provider] = await db.query<{ id: string }>(
+      `SELECT id FROM providers WHERE status = 'active' ORDER BY created_at, id LIMIT 1`);
+    const [tl] = await db.query<{ id: string }>(
+      `INSERT INTO timeline_entries (case_id, type, author, body, provider_id)
+       VALUES ($1, 'disclosure', 'test', 'Two-statement fixture.', $2) RETURNING id`,
+      [caseId, provider!.id]);
+
+    const mk = async (dueOffset: number, sent: boolean) => {
+      const [d] = await db.query<{ id: string }>(
+        `INSERT INTO disclosures
+           (case_id, timeline_id, disclosed_to, disclosed_by, method, written_due_on,
+            for_provider_id, written_sent_on, written_method)
+         VALUES ($1, $2, 'fixture', 'test', 'phone',
+                 (now() AT TIME ZONE 'America/Los_Angeles')::date + $3::int, $4,
+                 CASE WHEN $5 THEN (now() AT TIME ZONE 'America/Los_Angeles')::date END,
+                 CASE WHEN $5 THEN 'email' END)
+         RETURNING id`,
+        [caseId, tl!.id, dueOffset, provider!.id, sent]);
+      return d!.id;
+    };
+    await mk(-4, false);   // owed, and already late
+    await mk(3, true);     // the later referral's, delivered
+
+    /*
+     * AND THE CASE COPY SAYS "SENT", which is the defect rather than a detail of the
+     * fixture. `markWrittenStatementSent` writes `UPDATE cases SET written_sent_on = $2`
+     * for whichever disclosure was marked, so delivering the SECOND statement stamps the
+     * case as done while the first is still owed. Without this line the fixture passes
+     * against the old implementation too — which it did on the first attempt here, and a
+     * regression test that passes against the bug is not one.
+     */
+    await db.query(
+      `UPDATE cases SET written_sent_on = (now() AT TIME ZONE 'America/Los_Angeles')::date
+        WHERE id = $1`, [caseId]);
+
+    const row = (await listCases(TEST_CTX)).find((c) => c.id === caseId);
+    expect(row, 'the fixture case must be on the list').toBeTruthy();
+    expect(row!.outstandingWrittenDueOn,
+      'a statement still owed must win the cell, or the breach is invisible on the one '
+      + 'screen that surveys every case').not.toBeNull();
+    expect(row!.writtenStatementCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows the latest delivery only once nothing is outstanding', async () => {
+    const { listCases } = await import('@/lib/queries/cases');
+    const caseId = await caseIdWhere(
+      db, `NOT EXISTS (SELECT 1 FROM disclosures d
+                        WHERE d.case_id = c.id AND d.written_sent_on IS NULL)
+           AND EXISTS (SELECT 1 FROM disclosures d WHERE d.case_id = c.id)`);
+    const row = (await listCases(TEST_CTX)).find((c) => c.id === caseId);
+    expect(row!.outstandingWrittenDueOn).toBeNull();
+    expect(row!.lastWrittenSentOn,
+      'with nothing owed, the cell reports when the last one went out').not.toBeNull();
+  });
+});

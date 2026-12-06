@@ -68,10 +68,18 @@ export default async function CasesPage({
                     <td className="nums" style={{ color: 'var(--ink-soft)' }}>{c.hoursPerWeek ?? '—'}</td>
                     <td style={{ color: 'var(--ink-soft)' }}>{c.primaryProviderName ?? '—'}</td>
                     <td className="nums" style={{ color: 'var(--ink-faint)' }}>
-                      {c.writtenSentOn
-                        ? `sent ${shortDate(c.writtenSentOn)}`
-                        : c.writtenDueOn
-                          ? <span style={{ color: 'var(--color-critical)' }}>due {shortDate(c.writtenDueOn)}</span>
+                      {/*
+                        * OUTSTANDING FIRST. This read `writtenSentOn` first, off a copy
+                        * on `cases` that any disclosure's delivery overwrote — so a case
+                        * with one statement sent and an older one still owed showed as
+                        * "sent" in grey on the one screen that surveys every case, while
+                        * /compliance showed the same case overdue. Now a statement still
+                        * owed always wins the cell.
+                        */}
+                      {c.outstandingWrittenDueOn
+                        ? <span style={{ color: 'var(--color-critical)' }}>due {shortDate(c.outstandingWrittenDueOn)}</span>
+                        : c.lastWrittenSentOn
+                          ? `sent ${shortDate(c.lastWrittenSentOn)}`
                           : '—'}
                     </td>
                   </tr>

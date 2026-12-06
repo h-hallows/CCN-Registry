@@ -43,6 +43,7 @@
  * from a schedule maximum nobody agreed to is exactly the false entry the section names.
  */
 import { consoleDb } from '@/lib/consoleDb';
+import { IN_FORCE_SCHEDULE } from '@/lib/queries/feeScheduleSql';
 import { type Tx } from '@h-hallows/core/db';
 import {
   ASSIGNMENT_FIELDS, assignmentMissing,
@@ -399,7 +400,7 @@ export async function recordCaseTerms(
               (SELECT p.type::text FROM referrals r
                  JOIN providers p ON p.id = r.provider_id
                 WHERE r.case_id = c.id
-                ORDER BY chapter_7_applies(p.type, c.care) DESC
+                ORDER BY chapter_7_applies(p.type, c.care) DESC, r.id
                 LIMIT 1) AS referred_type
          FROM cases c JOIN households h ON h.id = c.household_id
         WHERE c.id = $1 AND c.deleted_at IS NULL
@@ -491,11 +492,10 @@ export async function recordCaseTerms(
 
     if (changed.includes('fee_pct') && next.feePct !== null) {
       const [schedule] = await tx.query<{ version: number; max_fee_pct: string }>(
-        `SELECT version, max_fee_pct::text
-           FROM fee_schedules
-          WHERE effective_from <= (now() AT TIME ZONE 'America/Los_Angeles')::date
-          ORDER BY effective_from DESC, version DESC
-          LIMIT 1`,
+        // One definition of "in force", in lib/queries/feeScheduleSql.ts. This file had
+        // the correct ordering and feeSchedule.ts had two wrong ones; a fragment is how
+        // that stops being luck.
+        `SELECT version, max_fee_pct::text FROM (${IN_FORCE_SCHEDULE}) s`,
       );
       if (schedule && next.feePct > Number(schedule.max_fee_pct)) {
         notes.push({
@@ -527,11 +527,7 @@ export async function recordCaseTerms(
 export async function postedFeeMaximum(): Promise<{ version: number; maxFeePct: number } | null> {
   const { query } = await consoleDb();
   const [row] = await query<{ version: number; max_fee_pct: string }>(
-    `SELECT version, max_fee_pct::text
-       FROM fee_schedules
-      WHERE effective_from <= (now() AT TIME ZONE 'America/Los_Angeles')::date
-      ORDER BY effective_from DESC, version DESC
-      LIMIT 1`,
+    `SELECT version, max_fee_pct::text FROM (${IN_FORCE_SCHEDULE}) s`,
   );
   return row ? { version: Number(row.version), maxFeePct: Number(row.max_fee_pct) } : null;
 }
