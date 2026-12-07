@@ -549,21 +549,31 @@ registered and **withheld** until the measurement supports a sentence.
 
 ### Two decisions waiting on the operator
 
-**1. `GRANT ccn_match TO ccn_console`.** Migration 0052 creates a role with SELECT on
-five tables, no writes, and no access to `consents`, `testimonials` or
-`referral_feedback` — so "does marketing consent affect matching" can be answered from
-the catalogue instead of by a promise, which is what a nine-factor analysis rewards.
-The match path cannot drop into it until the console is a member, and
-`CCN-core: tests/consoleRole.test.ts` asserts the console is a member of **no** role,
-because a membership is a `SET ROLE` away from another role's attributes.
+**1. ~~`GRANT ccn_match TO ccn_console`~~ — decided, allowed, and wired, 7 December 2026.**
+Migration 0054 grants the membership. The invariant in
+`CCN-core: tests/consoleRole.test.ts` is now a SUBSET rule rather than an empty-set one:
+a role the console may drop into must hold no privilege the console lacks, must have no
+attribute, and must not be able to log in — all three asked of the catalogue rather than
+of the role's name, with an allow-list so a second membership is a deliberate edit, and a
+planted case that grants a role with DELETE the console lacks and a role that can log in
+and catches both.
 
-The argument for allowing it: `ccn_match` has no attributes, cannot log in, and holds
-no privilege the console lacks, so dropping into it is a step down. That turns the rule
-from "the empty set" into "the subset", which is a change to a security invariant's
-definition. The one line is in the migration, commented, with both sides, and the claim
-that depends on it is withheld. Rewriting that test was refused by the sandbox as
-undermining oversight — correctly, which is the other reason it is a decision rather
-than a commit.
+`shortlistFor` and the publish path both run the screen as `ccn_match` now. The
+assertion that cannot be satisfied by a comment is in
+`apps/registry/tests/matcherBoundary.test.ts`: it revokes the matcher's own SELECT on
+`providers`, runs the screen, and requires it to fail — every other test there would
+pass if the screen quietly used the console's handle.
+
+`consent.marketing-is-free` came off withheld and renders on `/for-providers`:
+*"Appearing in our advertising is optional for the people we refer, and declining changes
+nothing about the referrals they receive."* Verified live. Conditioning referrals on
+marketing consent is a control indicium under § 1812.5095(b), and this is the provable
+answer rather than the promised one.
+
+What the boundary does **not** cover, which the migration says too: a code path could
+`RESET ROLE` and read the table. It holds against a query that forgets, a join somebody
+adds, and a screen that reaches for a column because it is there — not against a query
+written to defeat it.
 
 **2. The remaining copy.** R21 is ratcheted at `--claims-max 45` in CCN-external:
 forty-five unregistered statements of practice under `app/` and `components/`, and a
@@ -571,6 +581,29 @@ forty-sixth fails the build. Eighty-five more are warnings in the ten curated ar
 pages. None is a promise — every promise was removed rather than counted, because a
 promise is never ratcheted. Retiring the backlog is a writer's task with the claims
 register in hand, and the number may only go down.
+
+### The build gate is live, and it found four things
+
+`CCN-external: scripts/assert-claims.ts` runs as `prebuild`, so a claim whose binding
+stops resolving fails the deployment rather than a pull request. All seven registered
+claims resolve against the production database; the response-time promise reports as
+`held`.
+
+Its first real run found, in order: a citation pointing at a statutory text file I had
+invented a name for, where the real text is `referral-agency-line.ts` in the public
+platform's statutory directory — and this paragraph first named the invented path in
+full, which `tests/documentation.test.ts` caught within the minute, because a document
+that tells a reader to open a file that does not exist is the same defect one level up;
+two structural claims failing because core's test suite is not installed, fixed with a
+shipped manifest of test ids rather than by shipping the suite; and the claim that is
+TRUE failing because its binding was the wrong shape.
+
+That last one is the most useful thing the register has taught so far. *"Before we refer
+anyone, we inspect their California licence"* was bound to inspections EXISTING, and a
+pre-launch roster has none because it has nobody on it. A universal binds to the absence
+of a counterexample — which is also exactly what § 1812.528 requires, and what migration
+0004's `nurse_license_inspected` CHECK already counts. The marketing sentence and the
+statutory duty are now the same query.
 
 ### Still to do from the work order
 
