@@ -607,27 +607,44 @@ statutory duty are now the same query.
 
 ### Still to do from the work order
 
+Closed since the first pass, all pushed and applied: **T44** (R21, in two tiers with a
+ratchet), **T48** (terms of service), **T49** (privacy, three gaps), **T50** (the
+legal-page date gate), **T51** (`Organization` + `LocalBusiness` with the address
+interlock), **T52** (R22, no medical `@type`), **T53** and **T54** (the advertising
+snapshot job, both targets, 22 URLs captured against production), **T56** (R23
+testimonial rules, enforced in TypeScript and in a trigger with a test that asks both),
+**T46** and **T47** (the metric strip, and the metric that goes up when the tool works),
+**T60** (COUNSEL.md q22), **T62** (the re-referral claim, rendering), **T67** (one
+sitemap, locked by eight assertions).
+
 | | | |
 |---|---|---|
-| T47 | retire the operator-hours metric for "active cases held without a service failure" | registry |
-| T48, T50 | terms of service, and the legal-page freshness gate | external, core |
-| T49 | privacy policy with actual health-information terms | external |
-| T51, T52 | `Organization` + `LocalBusiness`, and a build-time ban on medical `@type` | external, core |
-| T53, T54 | the advertising snapshot, pointed at the platform **and** at the WordPress site | external |
-| T56 | R23 — the testimonial control-claim rules | core |
-| T58 | the review request flow, with the 14-day gate and no incentive field | registry |
-| T59, T60 | the partner portal for care managers, and the § 1812.531 question in `COUNSEL.md` | external, registry |
-| T62 | publish the re-referral claim | external |
-| T63, T64 | the founder page and the after-hours posture — **her facts, nobody else's** | external |
-| T65, T66, T67 | the printed phone number (largely already true), intent-matched CTAs, one sitemap locked | external |
-| T70, T71 | first-party analytics and the funnel view | external, registry |
+| T58 | the review request flow — addressed to the household contact, gated to day 14, no incentive field | registry |
+| T59 | the partner portal aimed at care managers, with the one-page PDF generated from claim ids | external |
+| T63 | the founder page — **her facts, nobody else's**, and it must refuse to render with a `pending` block left in | external |
+| T64 | hours and the real after-hours posture, feeding `openingHoursSpecification` | core, external |
+| T65 | the printed phone number — already text and a `tel:` link; what is left is sticky-on-scroll, 200% zoom and a test | external |
+| T66 | intent-matched CTAs, branched by provider type, carrying the disclosure branch | external |
+| T70 | first-party analytics, no third-party script on any route that collects health information | external |
+| T71 | the funnel view, with the cost-page interpretation note so a drop in enquiries is not read as failure | registry |
 | T68, T69 | the 22 posts through the lint, and the redirect map — **blocked on the migration decision** | external |
 
-And the work order's own five open questions are unanswered: the migration decision,
-whether Suite 924 is staffed, whether care managers are in scope for compensation, what
-the real after-hours posture is, and whether the § 1812.5095(f) oral disclosure happens
-today. The last one is the most serious: T37's published process step would otherwise be
-a claim with nothing behind it.
+### What the work order got wrong, and where it is recorded
+
+Three places, each noted in the code rather than here:
+
+- **R21's own regex** (T44) does not match one of the four sentences T56 lists —
+  "negotiate the rates", with a determiner in between. The list is the authority; the
+  regex beside it was a sketch.
+- **T57 calls the new invariant I13**, which has been in use here since the surety-bond
+  rule was folded into I9. It is **I18**.
+- **T47 names four service-failure kinds**; the schema's enum has five, and they are not
+  the same four. The enum is what `recordServiceFailure` writes.
+
+And one thing the work order asked for that turned out to be the wrong shape: T43 binds
+*"before we refer anyone, we inspect their licence"* to inspections EXISTING, and a
+pre-launch roster has none because it has nobody on it. A universal binds to the absence
+of a counterexample — which is also exactly what § 1812.528 requires.
 
 ## Repository visibility — a decision, with an order
 
