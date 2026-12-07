@@ -111,6 +111,12 @@ describe('every variable the console reads is written down somewhere', () => {
    * `.env.example` rather than here.
    */
   const NOT_FOR_AN_OPERATOR: Record<string, string> = {
+    CI: 'set by GitHub Actions. scripts/check-core-pin.mjs reads it to decide whether '
+      + 'an unreachable github.com is a failure or a shrug: in CI the network is a '
+      + 'given, and on a laptop it is not. Never part of a deployment.',
+    CORE_REMOTE: 'read only by scripts/check-core-pin.mjs, and only so its own test can '
+      + 'point it at a local repository with known tags and assert the exit codes '
+      + 'without a network. The default is the real remote.',
     NODE_ENV: 'set by the framework and the host; writing it into an env file is a way '
       + 'to run a production build in development by accident',
     PGLITE_DIR: "internal: tests/setup.ts points it at memory:// and the app's own "

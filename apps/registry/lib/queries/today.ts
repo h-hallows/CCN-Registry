@@ -7,6 +7,7 @@
  * The § 5 "coverage gaps in the next 7 days" bucket is absent: the scheduling and
  * coverage surface is blocked by the § 0.5 nine-factor audit. See /DEFERRED.md.
  */
+import { cache } from 'react';
 import { consoleDb } from '@/lib/consoleDb';
 import { auditRead, type AuditContext } from '@/lib/audit';
 import { buildToday, THIN_BENCH_TARGET, type Today, type TodayInput } from '@/lib/domain/buckets';
@@ -18,7 +19,14 @@ import type { CareType, UrgencyValue } from '@h-hallows/core/schema';
 
 const ALERT_STATUSES: CredStatus[] = ['expired', 'critical', 'soon', 'upcoming'];
 
-export async function getToday(ctx: AuditContext, today = new Date()): Promise<Today> {
+/**
+ * Cached per request on (ctx, today). The app layout renders this screen's count in the
+ * nav on EVERY console page, so on /today itself the whole screen was built twice —
+ * three statements and the entire roster, then three statements and the entire roster
+ * again. The page therefore calls `getToday(ctx)` with no date, exactly as the layout
+ * does, because two equal Dates are two cache keys and the second call would miss.
+ */
+export const getToday = cache(async (ctx: AuditContext, today = new Date()): Promise<Today> => {
   const { query } = await consoleDb();
   const standing = await listProvidersWithStanding(ctx, today);
   const eligibleById = new Map(standing.map((s) => [s.provider.id, s] as const));
@@ -155,4 +163,4 @@ export async function getToday(ctx: AuditContext, today = new Date()): Promise<T
     { blocking, needsResponse, noPhysician, credentialAlerts, thinBench, writtenDue, endingSoon },
     today,
   );
-}
+});

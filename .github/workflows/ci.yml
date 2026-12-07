@@ -94,6 +94,19 @@ jobs:
             console.log("ok: core v" + got + ", as pinned");
           '
 
+      # WHAT THE STEP ABOVE CANNOT SEE. It compares three things `npm install` makes
+      # consistent by construction — the spec, the lockfile's resolved commit, and the
+      # version on disk — so a pin left at an old release agrees with itself forever.
+      # On 6 December 2026 the console was pinned at v0.19.0 while the production
+      # database had already applied v0.20.0's migration 0047, and every check passed.
+      #
+      # This one asks the remote. It FAILS when the pinned tag does not exist or the
+      # resolved commit is not that tag's commit, and only WARNS when newer releases
+      # exist — being behind is a decision, and failing on it would break two
+      # repositories' CI on every core release.
+      - name: The pinned core is a real release, and still the current one
+        run: node scripts/check-core-pin.mjs
+
       # I9, and the I1/I2/I7/I8 forbidden identifiers. Fails the build.
       - name: Copy lint
         run: npm run lint:copy

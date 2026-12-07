@@ -117,7 +117,19 @@ export interface UnvalidatedConstraintRow {
   tableName: string;
   constraintName: string;
   definition: string;
-  violatingRows: number;
+  /**
+   * How many rows are still waiting — or NULL for "nobody has counted".
+   *
+   * Three states, not two. Core 0048 stopped scanning a table whose planner estimate is
+   * over fifty thousand rows, because counting the rows that fail a CHECK is a
+   * sequential scan and this screen was paying five of them on every render. A table
+   * over the ceiling reports NULL, and the type says so rather than letting a zero stand
+   * in for it: an entry that reads "0 rows" when nobody has looked is a queue lying
+   * about being empty.
+   */
+  violatingRows: number | null;
+  /** The planner's estimate for the table, which is why it was or was not counted. */
+  estimatedRows: number | null;
 }
 
 export interface Compliance {
@@ -247,12 +259,25 @@ export async function getCompliance(ctx: AuditContext, today = new Date()): Prom
    */
   const unvalidatedRows = await query<{
     table_name: string; constraint_name: string; definition: string;
-    violating_rows: string;
+    violating_rows: string | null; estimated_rows: string | null;
   }>(
-    `SELECT table_name, constraint_name, definition, violating_rows::text AS violating_rows
+    /*
+     * `violating_rows IS NULL` IS SELECTED ON PURPOSE, and leaving it out was the whole
+     * danger of the change that made it possible. Core 0048 gave the view a ceiling: a
+     * table whose planner estimate is over fifty thousand rows is not scanned on a page
+     * view, and reports NULL. `WHERE violating_rows > 0` drops NULLs — so the queue's
+     * LARGEST entries would have disappeared from this screen silently, which is worse
+     * than the five sequential scans the ceiling exists to avoid.
+     *
+     * NULLS FIRST because "nobody has counted this" is the row an operator most needs to
+     * see: a number can be read later, and an uncounted table can only be found here.
+     */
+    `SELECT table_name, constraint_name, definition,
+            violating_rows::text AS violating_rows,
+            estimated_rows::text AS estimated_rows
        FROM v_unvalidated_constraint_violations
-      WHERE violating_rows > 0
-      ORDER BY violating_rows DESC, table_name, constraint_name`,
+      WHERE violating_rows IS NULL OR violating_rows > 0
+      ORDER BY violating_rows DESC NULLS FIRST, table_name, constraint_name`,
   );
 
   await auditRead(ctx, 'compliance');
@@ -262,7 +287,9 @@ export async function getCompliance(ctx: AuditContext, today = new Date()): Prom
       tableName: r.table_name,
       constraintName: r.constraint_name,
       definition: r.definition,
-      violatingRows: Number(r.violating_rows),
+      // null is "not counted", never "none". The screen says which.
+      violatingRows: r.violating_rows === null ? null : Number(r.violating_rows),
+      estimatedRows: r.estimated_rows === null ? null : Number(r.estimated_rows),
     })),
     credentialQueue,
     reverifyQueue,

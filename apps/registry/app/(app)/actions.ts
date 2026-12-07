@@ -14,54 +14,54 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { mailConfigured, sendMail } from '@h-hallows/core/mail';
 import { requireOperator } from '@/lib/operator';
+import { messageOf } from '@/lib/domain/actionMessage';
 import { monthLabel } from '@/components/ui';
 import { addNote, logCall } from '@/lib/queries/cases';
-import { MeasureError, recordMonthHours, recordServiceFailure } from '@/lib/metrics';
+import { recordMonthHours, recordServiceFailure } from '@/lib/metrics';
 import { saveShortlistToTimeline } from '@/lib/queries/match';
 import {
-  BenchError, publishBench, resolveRequest, withdrawBench,
+  publishBench, resolveRequest, withdrawBench,
 } from '@/lib/queries/bench';
 import {
   AccessError, grantPortalAccess, isPortalSubjectKind, reissuePortalLink,
   restorePortalAccess, revokePortalAccess, type PortalSubjectKind,
 } from '@/lib/domain/portalAccess';
-import { addPartner, attachReferralToPartner, PartnerError } from '@/lib/queries/partners';
-import { convertInquiry, IntakeError, turnAwayInquiry } from '@/lib/queries/intake';
+import { addPartner, attachReferralToPartner } from '@/lib/queries/partners';
+import { convertInquiry, turnAwayInquiry } from '@/lib/queries/intake';
 import {
-  ApplicationError, declineApplicant, onboardApplicant,
+  declineApplicant, onboardApplicant,
 } from '@/lib/queries/applications';
 import {
-  FeeScheduleError, postFeeSchedule, recordFeeScheduleDelivery,
+  postFeeSchedule, recordFeeScheduleDelivery,
 } from '@/lib/queries/feeSchedule';
 import {
-  CONSENT_KINDS, ConsentError, recordConsent, revokeConsent,
+  CONSENT_KINDS, recordConsent, revokeConsent,
 } from '@/lib/queries/consent';
 import {
-  DocumentError, fileDocument, redactDocument, setDocumentVisibility,
+  fileDocument, redactDocument, setDocumentVisibility,
   type DocumentKind, type Subject,
 } from '@/lib/queries/documents';
 import { setProviderReferralStatus, upsertCredential } from '@/lib/queries/providers';
 import {
-  PROVIDER_TYPES, ProviderEditError, recordProviderFacts, recordStatedRate,
+  PROVIDER_TYPES, recordProviderFacts, recordStatedRate,
 } from '@/lib/queries/providerEdits';
 import {
   endEngagement, makeReferral, markComplaintContactsDelivered,
   markNurseDisclosureDelivered, markWrittenStatementSent,
   recordReferralOutcome,
-  ReferralError,
 } from '@/lib/domain/referral';
 import {
-  acceptSubmission, rejectSubmission, SubmissionError,
+  acceptSubmission, rejectSubmission,
 } from '@/lib/domain/credentialSubmissions';
-import { fileCorrection, fileMissingEntry, RegisterError } from '@/lib/queries/register';
+import { fileCorrection, fileMissingEntry } from '@/lib/queries/register';
 import {
-  AdvertisingError, correctEntry, recordAdvertisement, withdrawAdvertisement,
+  correctEntry, recordAdvertisement, withdrawAdvertisement,
 } from '@/lib/queries/advertising';
-import { postBand, RateBandError } from '@/lib/queries/rates';
-import { AlternateError, recordAlternates } from '@/lib/queries/alternates';
+import { postBand } from '@/lib/queries/rates';
+import { recordAlternates } from '@/lib/queries/alternates';
 import { THIN_BENCH_TARGET } from '@/lib/domain/buckets';
 import {
-  recordCaseTerms, recordHouseholdFacts, StatutoryFactsError,
+  recordCaseTerms, recordHouseholdFacts,
 } from '@/lib/queries/statutoryFacts';
 
 const uuid = z.string().uuid();
@@ -82,29 +82,6 @@ export interface ActionState {
 
 function fail(message: string): ActionState {
   return { error: message };
-}
-
-function messageOf(err: unknown): string {
-  if (err instanceof ReferralError) return err.message;
-  if (err instanceof BenchError) return err.message;
-  if (err instanceof AccessError) return err.message;
-  if (err instanceof PartnerError) return err.message;
-  if (err instanceof IntakeError) return err.message;
-  if (err instanceof ApplicationError) return err.message;
-  if (err instanceof FeeScheduleError) return err.message;
-  if (err instanceof ConsentError) return err.message;
-  if (err instanceof DocumentError) return err.message;
-  if (err instanceof SubmissionError) return err.message;
-  if (err instanceof MeasureError) return err.message;
-  if (err instanceof RegisterError) return err.message;
-  if (err instanceof AdvertisingError) return err.message;
-  if (err instanceof RateBandError) return err.message;
-  if (err instanceof StatutoryFactsError) return err.message;
-  if (err instanceof AlternateError) return err.message;
-  if (err instanceof ProviderEditError) return err.message;
-  if (err instanceof z.ZodError) return err.issues[0]?.message ?? 'Check the form.';
-  if (err instanceof Error) return err.message;
-  return 'Something went wrong.';
 }
 
 export async function logCallAction(

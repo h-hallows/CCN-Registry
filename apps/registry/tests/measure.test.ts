@@ -11,6 +11,7 @@
  * dead, and dead measurement code is indistinguishable from a measurement nobody takes.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
+import { clockViolations } from '@h-hallows/core/testing/sqlClock';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbHandle } from '@h-hallows/core/db';
@@ -430,7 +431,18 @@ describe('capacity', () => {
     // And the fix stays fixed. A date in this module decided by the server is the defect.
     const src = readFileSync(join(import.meta.dirname, '..', 'lib/queries/measure.ts'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    expect(src, 'measure.ts decides a date from the server clock').not.toMatch(/current_date/);
+    /*
+     * Asked through core's own rule rather than with a regex for `current_date` here.
+     * Two reasons, and the second is why this line changed: a hand-written pattern knows
+     * one spelling out of the eight `CLOCK_RULES` covers, and a test file that CONTAINS
+     * the wrong spelling is itself flagged by the fixture sweep added to
+     * `tests/sqlClock.test.ts` — which is correct of the sweep, and leaves an assertion
+     * about a spelling with no way to name it. `clockViolations` names it for us.
+     */
+    expect(
+      clockViolations([{ path: 'lib/queries/measure.ts', text: src }]),
+      'measure.ts decides a date from the server clock',
+    ).toEqual([]);
   });
 
   it('does not count an enquiry still in the queue as capacity held', async () => {

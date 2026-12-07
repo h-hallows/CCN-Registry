@@ -778,6 +778,41 @@ export async function recordReferralOutcome(
         );
       }
 
+      /*
+       * THE OTHER HALF OF § 1812.533(b)(4), and the same argument. Core 0047 widened the
+       * gate on `active` to the complaint contacts, which are owed before the nurse is
+       * in the house. Without this check the trigger refuses it instead, and the
+       * operator reads a raised plpgsql exception — which is the exact failure the
+       * comment above the residence-disclosure check describes, arriving by a second
+       * route the day the migration landed.
+       *
+       * The two sentences are not interchangeable, and that is why this reads
+       * `hasTextToDeliver` rather than telling everyone to go and record a delivery. The
+       * contacts document has no text until counsel supplies the District Attorney's and
+       * the Department of Consumer Affairs' addresses, so today the honest sentence
+       * names the blocker and whose it is. Pointing the operator at a form the screen
+       * deliberately does not show would be a dead end dressed as an instruction.
+       */
+      const [contacts] = await tx.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM disclosures
+          WHERE case_id = $1 AND nurse_disclosure_required
+            AND complaint_contacts_sent_on IS NULL`,
+        [referral.case_id],
+      );
+      if (Number(contacts?.n ?? 0) > 0) {
+        throw new ReferralError(
+          hasTextToDeliver('complaints')
+            ? 'Civil Code § 1812.533(b)(4) also requires the complaint contacts to reach '
+              + 'the patient before care begins, and this case has them outstanding. '
+              + 'Record that delivery on the referral first.'
+            : 'Civil Code § 1812.533(b)(4) requires the complaint contacts — the District '
+              + "Attorney's and the Department of Consumer Affairs' details — to reach "
+              + 'the patient BEFORE the nurse is in the house, and that notice has no '
+              + 'text yet. It is counsel\'s item, not an operator step: until the two '
+              + 'addresses are supplied, no nursing case can be entered as active.',
+        );
+      }
+
       /**
        * The case moves forward only out of the pre-engagement statuses, for the same
        * reason makeReferral does: an alternate engaged mid-engagement must not drag an

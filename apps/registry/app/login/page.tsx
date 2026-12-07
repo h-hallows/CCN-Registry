@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { mailConfigured, sendMail } from '@h-hallows/core/mail';
+import { signInOrigin } from '@h-hallows/core/env';
 import { getOperator, requestMagicLink } from '@/lib/auth';
 
 export default async function LoginPage({
@@ -36,6 +37,16 @@ export default async function LoginPage({
    */
   const mailIsDown = params.error === 'mail' && !mailConfigured();
 
+  /*
+   * Same rule as the mail banner directly above: a claim about how this deployment is
+   * configured is never a claim a visitor may make on its behalf. `?error=origin` only
+   * renders if the origin really cannot be resolved, which is asked by resolving it.
+   */
+  let originIsUnset = false;
+  if (params.error === 'origin') {
+    try { signInOrigin(process.env, 'console'); } catch { originIsUnset = true; }
+  }
+
   async function sendLink(formData: FormData) {
     'use server';
 
@@ -48,10 +59,39 @@ export default async function LoginPage({
     if (!mailConfigured()) redirect('/login?error=mail');
 
     const email = String(formData.get('email') ?? '');
-    const h = await headers();
-    const host = h.get('host') ?? 'localhost:3000';
-    const proto = h.get('x-forwarded-proto') ?? 'http';
-    const result = await requestMagicLink(email, `${proto}://${host}`);
+
+    /*
+     * THE ORIGIN COMES FROM THE DEPLOYMENT, NEVER FROM THE REQUEST.
+     *
+     * This used to be the `Host` header:
+     *
+     *   const host = h.get('host') ?? 'localhost:3000';
+     *   const proto = h.get('x-forwarded-proto') ?? 'http';
+     *
+     * `Host` is whatever the caller sends. So one POST to this form carrying
+     * `Host: attacker.example` and an operator's address made this console mint a REAL
+     * single-use token, write it to `auth_tokens`, and email the operator a link to the
+     * attacker's server. They would see their own address and a link that works;
+     * clicking it hands the token over, and the audit log records an ordinary sign-in
+     * because that is exactly what it was. No XSS, no interception, nothing to guess.
+     *
+     * `signInOrigin` takes no request argument — the fix is that there is no parameter
+     * to get wrong, rather than a filter on a header somebody can get subtly wrong
+     * across `Host`, `x-forwarded-host` and `x-forwarded-proto`. `CONSOLE_URL` was
+     * already here for this, used by four operator scripts; this page was one of the two
+     * places that did not read it.
+     *
+     * A ConfigError means no variable is set on a deployment, and it is deliberately not
+     * swallowed into a generic failure: the banner names what to set. Nothing was sent
+     * and no token was issued, which is what the message says.
+     */
+    let origin: string;
+    try {
+      origin = signInOrigin(process.env, 'console');
+    } catch {
+      redirect('/login?error=origin');
+    }
+    const result = await requestMagicLink(email, origin);
 
     /*
      * The outcome of the send is deliberately not inspected. This page must not say
@@ -90,6 +130,19 @@ export default async function LoginPage({
             cannot be issued. Whoever set up this deployment has one more step to
             finish, and <code>LAUNCH.md</code> lists it. Sign-in links are deliberately
             never written to the server log, so there is nowhere else one could appear.
+          </p>
+        ) : null}
+
+        {originIsUnset ? (
+          <p
+            className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
+            style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
+          >
+            Signing in is unavailable: this deployment does not know its own address, so
+            a link cannot be built. A sign-in link is never built from the address the
+            browser asked for, because that address is supplied by whoever is asking.
+            Set <code>CONSOLE_URL</code> to this console&rsquo;s origin. Nothing was sent
+            and no token was issued.
           </p>
         ) : null}
 

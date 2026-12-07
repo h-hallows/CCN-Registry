@@ -329,6 +329,30 @@ describe('§ 3.8 — the writes that carry the record are audited', () => {
  */
 describe('§ 8 — recording what came of a referral', () => {
   /**
+   * The § 1812.533(b)(4) COMPLAINT CONTACTS, written straight into the row.
+   *
+   * Core 0047 added the second half of the gate: a nursing case cannot reach `active`
+   * until both § 1812.533(b)(4) deliveries are on the record — the residence disclosure
+   * AND the two complaint offices — and the contacts are the one owed before the nurse
+   * is in the house.
+   *
+   * The operator's own writer, `markComplaintContactsDelivered`, refuses here and is
+   * right to: the contacts document has no text, because nobody has supplied the
+   * District Attorney's or the Department of Consumer Affairs' address, and a delivery
+   * of a document that does not exist is a false entry. So there is no production path
+   * for this fixture to drive, and the alternative to this UPDATE is that § 8 cannot be
+   * tested at all until counsel answers. `tests/complaintContacts.test.ts` owns the gate
+   * and the refusal; this file owns what happens to a referral afterwards, and states
+   * the delivery as a fixture fact.
+   */
+  async function contactsDelivered(disclosureId: string): Promise<void> {
+    await db.query(
+      `UPDATE disclosures SET complaint_contacts_sent_on = $2 WHERE id = $1`,
+      [disclosureId, formatISODate(civilLA(new Date()))],
+    );
+  }
+
+  /**
    * Its own household and case each time. Recording 'engaged' moves a case to 'active',
    * so drawing from the seed's handful of matching cases makes each test depend on how
    * many ran before it.
@@ -374,6 +398,7 @@ describe('§ 8 — recording what came of a referral', () => {
      */
     await markNurseDisclosureDelivered(
       TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'phone', 'operator');
+    await contactsDelivered(disclosureId);
     return { referralId, caseId, providerId, disclosureId };
   }
 
@@ -455,9 +480,17 @@ describe('§ 8 — recording what came of a referral', () => {
       [disclosureId]);
     expect(armed!.required).toBe(true);
 
+    /*
+     * The contacts first, so this test is about the RESIDENCE disclosure and only that.
+     * Core 0047 made both halves of § 1812.533(b)(4) gate the same transition, and the
+     * matcher here used to be `/1812\.533\(b\)\(4\)/` — which both refusals satisfy, so
+     * it could no longer tell which obligation was outstanding. It is on the wording of
+     * the one this test names.
+     */
+    await contactsDelivered(disclosureId);
     await expect(recordReferralOutcome(TEST_CTX, {
       referralId, outcome: 'engaged', actor: 'operator',
-    })).rejects.toThrow(/1812\.533\(b\)\(4\)/);
+    })).rejects.toThrow(/residence disclosure to reach the patient/i);
 
     // And it goes through once the delivery is recorded.
     await markNurseDisclosureDelivered(
@@ -469,6 +502,64 @@ describe('§ 8 — recording what came of a referral', () => {
     const [live] = await db.query<{ status: string }>(
       `SELECT status::text AS status FROM cases WHERE id = $1`, [kase!.id]);
     expect(live!.status).toBe('active');
+  });
+
+  it('refuses the engagement in a sentence while the complaint contacts are outstanding', async () => {
+    /*
+     * The second half of § 1812.533(b)(4), added to the gate by core 0047. This test
+     * exists because of what the migration did to the FIXTURES in this file: three § 8
+     * tests went red naming a plpgsql exception, which is precisely what an operator
+     * would have read on the live console — the app checked the residence disclosure and
+     * nothing checked the contacts, so the database was the only thing refusing.
+     *
+     * Everything is in order here except the contacts: the residence disclosure IS
+     * delivered. So a refusal that named it would be wrong, and one that named nothing
+     * would be the trigger talking.
+     */
+    const [household] = await db.query<{ id: string }>(
+      `INSERT INTO households (display_name, dm_name, cr_area, physician_name,
+                               cr_name, cr_address)
+       VALUES ('Contacts Outstanding', 'Contacts DM', 'Beverly Hills', 'Dr Fixture',
+               'Contacts CR', '3 Outcome Way, Beverly Hills, CA')
+       RETURNING id`,
+    );
+    const [kase] = await db.query<{ id: string }>(
+      `INSERT INTO cases (household_id, status, care, starts_on, fee_pct)
+       VALUES ($1, 'matching', 'companion',
+               (now() AT TIME ZONE 'America/Los_Angeles')::date, 18)
+       RETURNING id`,
+      [household!.id],
+    );
+    const providerId = await providerIdByName(db, 'Rosalind Pham');
+    const { referralId, disclosureId } = await makeReferral(TEST_CTX, {
+      caseId: kase!.id, providerId, disclosedTo: 'Contacts DM',
+      disclosedBy: 'operator', method: 'phone', spokenDisclosureGiven: true,
+    });
+    await markNurseDisclosureDelivered(
+      TEST_CTX, disclosureId, formatISODate(civilLA(new Date())), 'in person', 'operator');
+
+    const attempt = recordReferralOutcome(TEST_CTX, {
+      referralId, outcome: 'engaged', actor: 'operator',
+    });
+    // Named, and named as counsel's item rather than as something to go and click.
+    await expect(attempt).rejects.toThrow(/complaint contacts/i);
+    await expect(attempt).rejects.toThrow(/counsel/i);
+    // NOT the trigger: a raised exception from four frames away says "cannot start".
+    await expect(attempt).rejects.not.toThrow(/cannot start/i);
+
+    // And the case did not move, which is the thing the gate is for. `makeReferral`
+    // already took it to 'referred'; what must not happen is 'active', because that is
+    // the status that means a nurse is in the house.
+    const [still] = await db.query<{ status: string }>(
+      `SELECT status::text AS status FROM cases WHERE id = $1`, [kase!.id]);
+    expect(still!.status).toBe('referred');
+
+    // It goes through once the contacts are on the record.
+    await contactsDelivered(disclosureId);
+    const after = await recordReferralOutcome(TEST_CTX, {
+      referralId, outcome: 'engaged', actor: 'operator',
+    });
+    expect(after.engaged).toBe(true);
   });
 
   it('refuses to record a delivery for a referral Chapter 7 does not reach', async () => {

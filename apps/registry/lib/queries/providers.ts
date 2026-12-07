@@ -2,6 +2,7 @@
  * Provider and credential reads/writes. Eligibility is computed here, in the query
  * layer, never in a component (I12).
  */
+import { cache } from 'react';
 import { consoleDb } from '@/lib/consoleDb';
 import { audit, auditRead, diffOf, type AuditContext } from '@/lib/audit';
 import {
@@ -110,30 +111,56 @@ export function asTimestamp(v: unknown): string {
   return String(v);
 }
 
-/** Every provider with their credential standing. Roster screen and match both use it. */
-export async function listProvidersWithStanding(
-  ctx: AuditContext,
-  today = new Date(),
-): Promise<ProviderWithStanding[]> {
+const CREDENTIAL_COLUMNS = `
+  id, provider_id, type, identifier, issued_on, expires_on, verified_on,
+  verified_by, verification_source, document_url, notes`;
+
+/*
+ * The engagement history, as an aggregate per provider. The same statement serves the
+ * roster and a single provider: the roster groups over the whole table, one provider
+ * adds a WHERE on the same column it groups by, and neither shape takes a date — which
+ * is the fact the caching below rests on.
+ */
+const HISTORY_SELECT = `
+  SELECT r.provider_id,
+         count(*) FILTER (WHERE r.outcome = 'engaged')                  AS placements,
+         avg(EXTRACT(epoch FROM (c.ended_on::timestamptz - c.created_at)) / 604800)
+           FILTER (WHERE c.ended_on IS NOT NULL)                        AS avg_weeks
+    FROM referrals r JOIN cases c ON c.id = r.case_id`;
+
+interface RosterRows {
+  providers: Record<string, unknown>[];
+  credsByProvider: Map<string, Record<string, unknown>[]>;
+  historyById: Map<string, Record<string, unknown>>;
+}
+
+/**
+ * The roster's three statements, once per request.
+ *
+ * WHY cache() IS HERE. `getToday` needs the whole roster — three of its seven buckets
+ * are eligibility — and the app layout calls `getToday` on EVERY screen, so the roster
+ * was being loaded for the nav badge and then again by whichever page was rendering:
+ * twice on /today, twice on /roster, twice on /compliance. The three statements take no
+ * date parameter, which is what makes this safe to memoise per request while the
+ * shaping below still honours whatever date its caller passed. React's `cache` is a
+ * no-op outside a render, so the suite calls through to the database every time and the
+ * tests that assert a read changes after a write keep working.
+ *
+ * `auditRead` sits INSIDE the cache deliberately. One render that reads the roster is
+ * one read of the roster, and recording it twice because the layout and the page both
+ * needed it describes an event that did not happen.
+ */
+const rosterRows = cache(async (ctx: AuditContext): Promise<RosterRows> => {
   const { query } = await consoleDb();
   const providers = await query(
     `SELECT ${PROVIDER_COLUMNS} FROM providers p
       WHERE p.deleted_at IS NULL
-      ORDER BY p.full_name`,
+      ORDER BY p.full_name, p.id`,
   );
   const creds = await query(
-    `SELECT id, provider_id, type, identifier, issued_on, expires_on, verified_on,
-            verified_by, verification_source, document_url, notes
-       FROM credentials WHERE deleted_at IS NULL`,
+    `SELECT ${CREDENTIAL_COLUMNS} FROM credentials WHERE deleted_at IS NULL`,
   );
-  const history = await query(
-    `SELECT r.provider_id,
-            count(*) FILTER (WHERE r.outcome = 'engaged')                  AS placements,
-            avg(EXTRACT(epoch FROM (c.ended_on::timestamptz - c.created_at)) / 604800)
-              FILTER (WHERE c.ended_on IS NOT NULL)                        AS avg_weeks
-       FROM referrals r JOIN cases c ON c.id = r.case_id
-      GROUP BY r.provider_id`,
-  );
+  const history = await query(`${HISTORY_SELECT} GROUP BY r.provider_id`);
 
   const credsByProvider = new Map<string, Record<string, unknown>[]>();
   for (const c of creds) {
@@ -145,69 +172,111 @@ export async function listProvidersWithStanding(
   const historyById = new Map(history.map((h) => [String(h.provider_id), h] as const));
 
   await auditRead(ctx, 'provider');
+  return { providers, credsByProvider, historyById };
+});
 
-  return providers.map((raw) => {
-    const provider = toProvider(raw);
-    const rows = credsByProvider.get(provider.id) ?? [];
-    const required = requiredFor(provider);
-    const credentials = rows
-      .map((c): CredentialRow => {
-        const type = c.type as CredentialType;
-        const expiresOn = asDate(c.expires_on);
-        const verifiedOn = asDate(c.verified_on) ?? '1970-01-01';
-        return {
-          id: String(c.id),
-          providerId: provider.id,
-          type,
-          label: LABEL[type],
-          identifier: (c.identifier as string) ?? null,
-          issuedOn: asDate(c.issued_on),
-          expiresOn,
-          verifiedOn,
-          verifiedBy: String(c.verified_by),
-          verificationSource: String(c.verification_source),
-          documentUrl: (c.document_url as string) ?? null,
-          notes: (c.notes as string) ?? null,
-          status: credStatus(expiresOn, today),
-          required: required.includes(type),
-          needsReverify: needsReverification(verifiedOn, today),
-        };
-      })
-      .sort((a, b) => Number(b.required) - Number(a.required) || a.label.localeCompare(b.label));
+/**
+ * One provider's standing from its own rows. The shaping is here, in one place, so the
+ * roster and the single-provider read cannot disagree about what "eligible" means —
+ * which they would the moment one of them grew a branch the other did not.
+ */
+function shapeStanding(
+  raw: Record<string, unknown>,
+  credRows: Record<string, unknown>[],
+  historyRow: Record<string, unknown> | undefined,
+  today: Date,
+): ProviderWithStanding {
+  const provider = toProvider(raw);
+  const required = requiredFor(provider);
+  const credentials = credRows
+    .map((c): CredentialRow => {
+      const type = c.type as CredentialType;
+      const expiresOn = asDate(c.expires_on);
+      const verifiedOn = asDate(c.verified_on) ?? '1970-01-01';
+      return {
+        id: String(c.id),
+        providerId: provider.id,
+        type,
+        label: LABEL[type],
+        identifier: (c.identifier as string) ?? null,
+        issuedOn: asDate(c.issued_on),
+        expiresOn,
+        verifiedOn,
+        verifiedBy: String(c.verified_by),
+        verificationSource: String(c.verification_source),
+        documentUrl: (c.document_url as string) ?? null,
+        notes: (c.notes as string) ?? null,
+        status: credStatus(expiresOn, today),
+        required: required.includes(type),
+        needsReverify: needsReverification(verifiedOn, today),
+      };
+    })
+    .sort((a, b) => Number(b.required) - Number(a.required) || a.label.localeCompare(b.label));
 
-    const credLikes: CredentialLike[] = credentials.map((c) => ({ type: c.type, expiresOn: c.expiresOn }));
-    const present = new Set(credentials.map((c) => c.type));
-    const h = historyById.get(provider.id);
+  const credLikes: CredentialLike[] = credentials.map((c) => ({ type: c.type, expiresOn: c.expiresOn }));
+  const present = new Set(credentials.map((c) => c.type));
 
-    return {
-      provider,
-      credentials,
-      missing: required.filter((t) => !present.has(t)),
-      eligibility: eligibility(provider, credLikes, today),
-      placements: h ? Number(h.placements ?? 0) : 0,
-      avgEngagementWeeks: h?.avg_weeks == null ? null : Math.round(Number(h.avg_weeks) * 10) / 10,
-    };
-  });
+  return {
+    provider,
+    credentials,
+    missing: required.filter((t) => !present.has(t)),
+    eligibility: eligibility(provider, credLikes, today),
+    placements: historyRow ? Number(historyRow.placements ?? 0) : 0,
+    avgEngagementWeeks: historyRow?.avg_weeks == null
+      ? null
+      : Math.round(Number(historyRow.avg_weeks) * 10) / 10,
+  };
 }
 
+/** Every provider with their credential standing. Roster screen and match both use it. */
+export async function listProvidersWithStanding(
+  ctx: AuditContext,
+  today = new Date(),
+): Promise<ProviderWithStanding[]> {
+  const { providers, credsByProvider, historyById } = await rosterRows(ctx);
+  return providers.map((raw) => shapeStanding(
+    raw,
+    credsByProvider.get(String(raw.id)) ?? [],
+    historyById.get(String(raw.id)),
+    today,
+  ));
+}
+
+/**
+ * One provider by id, in three statements scoped to that id.
+ *
+ * This used to answer the question by loading every provider, every live credential and
+ * the engagement history of the whole table, and then calling `.find()`. A case screen
+ * names a primary and up to four alternates, so it did that five times in one render —
+ * fifteen statements and five full scans of `credentials` to describe five rows.
+ */
 export async function getProviderWithStanding(
   ctx: AuditContext,
   providerId: string,
   today = new Date(),
 ): Promise<ProviderWithStanding | null> {
-  const all = await listProvidersWithStanding(ctx, today);
-  const found = all.find((p) => p.provider.id === providerId) ?? null;
-  if (found) await auditRead(ctx, 'provider', providerId);
-  return found;
+  const { query } = await consoleDb();
+  const [raw] = await query(
+    `SELECT ${PROVIDER_COLUMNS} FROM providers p
+      WHERE p.id = $1 AND p.deleted_at IS NULL`,
+    [providerId],
+  );
+  if (!raw) return null;
+
+  const creds = await query(
+    `SELECT ${CREDENTIAL_COLUMNS} FROM credentials
+      WHERE provider_id = $1 AND deleted_at IS NULL`,
+    [providerId],
+  );
+  const [historyRow] = await query(
+    `${HISTORY_SELECT} WHERE r.provider_id = $1 GROUP BY r.provider_id`,
+    [providerId],
+  );
+
+  await auditRead(ctx, 'provider', providerId);
+  return shapeStanding(raw, creds, historyRow, today);
 }
 
-/**
- * Add or renew a credential. The round trip must stay under twenty seconds (M2) — this
- * is the credential vault's whole job, so it is one call with no intermediate steps.
- *
- * A renewal updates the live row and appends a `credential_events` row, which is the
- * history. `credential_events` is append-only at the database level.
- */
 export async function upsertCredential(
   ctx: AuditContext,
   input: {

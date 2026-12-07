@@ -443,9 +443,10 @@ export default async function CompliancePage() {
           title="Records that predate a rule"
           blurb="Each of these is a check the database applies to every new row and has never
             applied to the rows that were already there. The count is how many of those
-            rows are still waiting. There is nothing to click: the work is the record
-            itself, and filling a field in from this screen would be the false entry the
-            rule exists to prevent."
+            rows are still waiting; a table too large to scan while this page renders
+            says &ldquo;not counted&rdquo; instead, which is not the same as none. There
+            is nothing to click: the work is the record itself, and filling a field in
+            from this screen would be the false entry the rule exists to prevent."
         >
           <div className="divide-y hair-soft">
             {c.unvalidated.map((u) => (
@@ -457,9 +458,26 @@ export default async function CompliancePage() {
                       {u.constraintName}
                     </span>
                   </p>
-                  <span className="nums text-xs" style={{ color: 'var(--color-soon)' }}>
-                    {u.violatingRows} {u.violatingRows === 1 ? 'row' : 'rows'}
-                  </span>
+                  {/*
+                    * THREE STATES. A count, or "not counted" — core 0048 does not scan a
+                    * table whose planner estimate is over fifty thousand rows, because
+                    * counting the rows that fail a CHECK is a sequential scan and this
+                    * screen was paying five of them per render. A row nobody has counted
+                    * must not render as a number, and must not be left off the list
+                    * either: it is the entry an operator most needs to see, since a
+                    * count can be read later and an uncounted table can only be found
+                    * here.
+                    */}
+                  {u.violatingRows === null ? (
+                    <span className="nums text-xs" style={{ color: 'var(--color-critical)' }}>
+                      not counted
+                      {u.estimatedRows === null ? '' : ` · about ${u.estimatedRows.toLocaleString()} rows`}
+                    </span>
+                  ) : (
+                    <span className="nums text-xs" style={{ color: 'var(--color-soon)' }}>
+                      {u.violatingRows} {u.violatingRows === 1 ? 'row' : 'rows'}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 whitespace-pre-wrap text-[0.6875rem] leading-relaxed"
                   style={{ color: 'var(--ink-faint)', fontFamily: 'var(--font-mono)' }}>

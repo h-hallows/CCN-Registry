@@ -353,40 +353,99 @@ refused almost nothing, `ccn-lint` never having run over core, the three definit
 writers without a transaction, thirteen untied `ORDER BY … LIMIT`s, `/today`'s
 soft-deleted bucket, and the provider audit trail's missing truncation note.
 
-**Still open, in the order I would take them:**
+**Nine of the ten are closed, 6 December 2026.** In the order they were taken, with
+what each one actually turned out to be:
 
-1. **The whole roster loads on every console page view**, and again per provider named on
-   the page: `lib/queries/providers.ts` `getProviderWithStanding` answers "one provider by
-   id" by loading all of them. A case screen with three alternates does it five times.
-   Give it its own three statements with `WHERE p.id = $1`, and wrap the layout's
-   `getToday` in React `cache()`.
-2. **Pool of 8 against ~16 concurrent transactions in one page view**, with
-   `connectionTimeoutMillis` unset, so saturation presents as the page hanging rather than
-   as an error. Raise `max`, set the timeout and a `statement_timeout`, and let a page's
-   panels share one transaction.
-3. **Magic-link origins are built from the request `Host` header** —
-   `apps/registry/app/login/page.tsx` and `CCN-external/app/login/page.tsx`. Both repos
-   already hold `CONSOLE_URL` / `PORTAL_URL` for exactly this, and
-   `lib/domain/portalAccess.ts` already refuses to mint a link without one.
-4. **`CCN-external/lib/portalDb.ts` `forEligibilityCheck` is an operator handle** — it
-   sets `ccn_app` AND the operator claim, so inside it there is no row restriction and no
-   table restriction but DELETE. Nothing request-reachable abuses it today.
-5. **Unauthenticated POST bodies are unbounded** (`CCN-external/lib/intakeResponse.ts`),
-   into a `zod` version with a memory-exhaustion advisory, and the rate limiter fails open
-   on a database error.
-6. **`/compliance` full-scans five tables per view** through core's NOT VALID constraint
-   view, and `/audit` reads the whole log three times while the log grows ~19 rows per
-   case-screen view.
-7. **~50 test fixtures take the calendar date from the server clock** — the defect
-   `CCN-core/src/testing/sqlClock.ts` exists for — because all three sweeps exclude
-   `tests/`.
-8. **`actions.ts` is 1,910 lines**, and what blocks the split is a 17-branch error
-   allow-list in which every branch is dead code. One `OperatorError` base class replaces
-   seventeen imports.
-9. **No CSP on either deployment**; HSTS comes from Vercel rather than from code.
-10. **A stale core pin is detectable by nobody**: both `corePin` tests compare three things
-    `npm install` makes consistent by construction. One `git ls-remote --tags` step would
-    see it.
+1. **The roster N+1 — done.** `getProviderWithStanding` answered "one provider by id" by
+   loading every provider, every live credential and the whole engagement join, then
+   calling `.find()`. A case screen with four alternates did that five times. It now runs
+   three statements scoped to the id, and the roster's own three statements are memoised
+   per request with React `cache()` — the app layout calls `getToday` on every screen, so
+   the roster was being loaded twice on `/today`, `/roster` and `/compliance`.
+   `requireOperator` is cached too, which halves the session lookup and is what gives the
+   roster cache a stable key. `tests/queryVolume.test.ts` asserts the ROWS a
+   single-provider read brings back do not grow when the roster does — the first version
+   counted statements and passed against the defect, because the old implementation was
+   three statements as well.
+2. **Pool and timeouts — done, in core 0.21.0.** `max` 8 against sixteen concurrent
+   transactions per page view with `connectionTimeoutMillis` unset, so saturation
+   presented as the page never finishing. `max` is 16, every wait is bounded, all four
+   numbers read from the environment, and a migration gets its own generous limits.
+   The statement ceiling is the interesting half: `pg` puts `statement_timeout` in the
+   startup packet beside `options`, and **Supavisor drops both** — measured, asking for
+   12345 ms and getting Supabase's own `2min`. `SET LOCAL` inside a transaction lands, so
+   `withRole` sets it there, where every console statement meets it.
+3. **Magic-link origins — done.** Both applications built the link from the `Host` header,
+   which the caller supplies. One POST with that header changed made this software mint a
+   real single-use token, write it, and email the rightful owner a link to the attacker's
+   server — no XSS, no interception, and an audit entry indistinguishable from a sign-in.
+   `signInOrigin` takes no request argument, which is the fix: there is no parameter to
+   get wrong. `apps/registry/tests/signInOrigin.test.ts`, and its twin in CCN-external, sweep every source file for any
+   read of the request's host.
+4. **`forEligibilityCheck` — done.** It dropped to `ccn_app`, asserted operator claims,
+   and ran whatever callback it was handed: no row restriction on any table and no table
+   restriction beyond the GRANTs, one import away from any new query in a public,
+   partly unauthenticated application. Replaced by two named reads with their own SQL,
+   fixed column lists and ids as parameters. `CCN-external: tests/portalPrivilege.test.ts` holds the
+   rule that no exported function may both take a callback and assert operator claims.
+5. **Unbounded POST bodies — done.** A Next route handler has no default body cap (the
+   1 MB people remember is the old `pages/api` runtime), so three unauthenticated forms
+   parsed whatever arrived into memory, into a `zod` version with a memory-exhaustion
+   advisory. 64 KB, checked twice — the declared `content-length` refuses the cheap case
+   without reading a byte, and the stream is counted as it arrives because a chunked
+   request declares nothing. 413 with a sentence that offers the telephone.
+   **The rate limiter still fails open, deliberately.** That direction is argued at the
+   call site and tested; reversing it would refuse a family arranging care because of a
+   database blip, and the comment names what would change it.
+6. **`/compliance` and `/audit` — done.** The constraint view ran `count(*) … WHERE NOT
+   (expr)` per constraint on every render: five sequential scans, free at today's row
+   counts and growing with the tables. Core 0048 gave it a ceiling from the planner's own
+   `reltuples` and a third state — NULL for "not counted", which the screen prints in
+   words, because `WHERE violating_rows > 0` would have dropped the queue's largest
+   entries silently. `/audit`'s integrity summary read the whole log twice to produce
+   totals that are a sum of the groups; it reads it once.
+7. **The clock sweep over fixtures — done.** All three repositories excluded `tests/` on
+   the grounds that a fixture might write `current_date` deliberately. None did:
+   twenty-four in core, twenty-two in the public platform, one here. A suite built on the
+   server's date passes all afternoon and fails from 16:00 Pacific, which reads as
+   flakiness rather than as the rule being broken where nobody swept.
+8. **`actions.ts` — the blocking half is done, the split is not.** The seventeen-branch
+   error allow-list is gone: every class extended `Error`, so every branch returned what
+   the `Error` branch returned, and the list was what forced seventeen imports on any new
+   file holding a few actions. `tests/actionErrors.test.ts` constructs every `*Error`
+   class under `lib/` and asserts its own message reaches the operator, which is the rule
+   the deletion rests on and covers the eighteenth class as well.
+   **The file is still 1,887 lines**, and `messageOf` moved to `lib/domain/actionMessage.ts` because a `'use server'` module may export nothing but async functions — the suite was happy and `next build` was not. Splitting it is now mechanical, and mechanical in a
+   file where every function is a server action the write surface depends on. Left for a
+   change whose only subject is the split, rather than done at the end of a long day.
+9. **No CSP — done, and the measurement is the point.** Neither deployment sent one;
+   the three headers both configs did set are the three that do not constrain script, and
+   HSTS came from Vercel. A middleware in each app now sends one with a per-request nonce
+   — but only on routes Next renders per request. Next injects the nonce into HTML it
+   renders; a PRERENDERED route is served from the cache with no nonce, and a nonce makes
+   `'unsafe-inline'` inert. Built and served locally to check: forcing a nonce onto the
+   public homepage produced twenty-seven CSP violations and `self.__next_f` undefined — a
+   page that renders perfectly and does nothing. Both shapes were then verified in a
+   browser: zero violations, hydration intact, on a static marketing page and on a nonced
+   sign-in page in each application.
+10. **A stale core pin — done, and it was not hypothetical.** Both `corePin` tests compare
+    three things `npm install` makes consistent by construction, so a pin left behind
+    agrees with itself forever. This console was pinned at core v0.19.0 while the
+    production database had already applied v0.20.0's migration 0047 — the
+    § 1812.533(b)(4) complaint-contacts gate — so the suite was green against a schema the
+    console does not run on, and three fixtures in `tests/referral.test.ts` could not have
+    passed against the real one. `scripts/check-core-pin.mjs` asks the remote: it FAILS
+    when the pinned tag does not exist or the resolved commit is not that tag's commit,
+    and WARNS when newer releases exist, because being behind is a decision.
+    `tests/corePinRemote.test.ts` drives it against a local repository with known tags, so
+    the exit codes are asserted without a network.
+
+**What 0047 found when the pin was fixed**, which is the part worth keeping: the console
+had no app-level check for the complaint contacts, so an operator engaging a nursing case
+read a raised plpgsql exception. That is the exact failure the comment above the
+residence-disclosure check describes, arriving by a second route the day the migration
+landed. There is a sentence for it now, and it names counsel rather than pointing at a
+form the screen deliberately does not show.
 
 And the public site, which is business facts rather than code: there is no way to contact
 the business while seven screens tell the visitor to call; `/pricing` renders build notes

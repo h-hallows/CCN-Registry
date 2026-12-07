@@ -15,6 +15,7 @@
  * — which matters when the care that was asked for and the care that was arranged turn
  * out to differ.
  */
+import { cache } from 'react';
 import { consoleDb } from '@/lib/consoleDb';
 import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
@@ -141,13 +142,17 @@ export async function unhandledInquiries(ctx: AuditContext): Promise<InquiryRow[
   return rows.map((r) => asRow(r, coverage));
 }
 
-export async function countUnhandledInquiries(): Promise<number> {
+/**
+ * Cached per request: the nav badge in the app layout and the /today screen itself both
+ * render this number, and it takes no arguments, so one statement answers both.
+ */
+export const countUnhandledInquiries = cache(async (): Promise<number> => {
   const { query } = await consoleDb();
   const [row] = await query<{ n: string }>(
     `SELECT count(*)::text AS n FROM inquiries WHERE handled_at IS NULL`,
   );
   return Number(row?.n ?? 0);
-}
+});
 
 /** What was decided recently, so a mistake is findable without opening the audit log. */
 export async function recentlyHandled(

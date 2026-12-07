@@ -319,18 +319,38 @@ export interface Integrity {
 export async function integrity(ctx: AuditContext): Promise<Integrity> {
   const { query } = await consoleDb();
 
-  const [totals] = await query<{
-    total: string; reads: string; writes: string; oldest: string | null;
+  /*
+   * ONE PASS OVER THE LOG, NOT TWO. This was an aggregate over the whole table and then
+   * a GROUP BY over the whole table again, and the totals are a sum of the groups — so
+   * the second pass was computing something the first one already contained, on the ONE
+   * table in this schema that grows with how often the console is used. A case screen
+   * writes a handful of audit rows, so reading `/audit` got more expensive every time
+   * anybody read anything, which is the worst growth curve of the three screens the
+   * review flagged.
+   *
+   * `min(at)` per group, with the oldest taken across them below, for the same reason.
+   */
+  const byEntity = await query<{
+    entity: string; rows: string; reads: string; writes: string; oldest: string | null;
   }>(
-    `SELECT count(*)::text AS total,
+    `SELECT entity,
+            count(*)::text AS rows,
             count(*) FILTER (WHERE action = 'read')::text  AS reads,
             count(*) FILTER (WHERE action <> 'read')::text AS writes,
             min(at)::text AS oldest
-       FROM audit_log`,
+       FROM audit_log
+      GROUP BY entity`,
   );
 
-  const byEntity = await query<{ entity: string; rows: string }>(
-    `SELECT entity, count(*)::text AS rows FROM audit_log GROUP BY entity`,
+  const totals = byEntity.reduce(
+    (acc, r) => ({
+      total: acc.total + Number(r.rows),
+      reads: acc.reads + Number(r.reads),
+      writes: acc.writes + Number(r.writes),
+      oldest: r.oldest !== null && (acc.oldest === null || r.oldest < acc.oldest)
+        ? r.oldest : acc.oldest,
+    }),
+    { total: 0, reads: 0, writes: 0, oldest: null as string | null },
   );
 
   const unrecognised = byEntity
@@ -362,10 +382,10 @@ export async function integrity(ctx: AuditContext): Promise<Integrity> {
   await auditRead(ctx, 'audit_log', null, { read: 'the integrity summary' });
 
   return {
-    total: Number(totals!.total),
-    reads: Number(totals!.reads),
-    writes: Number(totals!.writes),
-    oldestAt: totals!.oldest,
+    total: totals.total,
+    reads: totals.reads,
+    writes: totals.writes,
+    oldestAt: totals.oldest,
     unrecognised,
     mislabelled,
   };

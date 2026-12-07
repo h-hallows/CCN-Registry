@@ -12,8 +12,14 @@ export const dynamic = 'force-dynamic';
 export default async function TodayPage() {
   const { ctx } = await requireOperator();
   const now = new Date();
+  /*
+   * `getToday(ctx)` with no date on purpose: the app layout above this page already
+   * called it that way for the nav count, and `getToday` is memoised per request on its
+   * arguments — passing `now` here would be a second cache key and would rebuild the
+   * whole screen, roster included. `now` is still what the wording below is relative to.
+   */
   const [today, unhandledInquiries] = await Promise.all([
-    getToday(ctx, now),
+    getToday(ctx),
     countUnhandledInquiries(),
   ]);
 
