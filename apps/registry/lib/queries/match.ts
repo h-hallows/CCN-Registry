@@ -9,7 +9,7 @@
  * but an excluded entry carries only an id, a name and the reason. No profile, no rate,
  * no credential detail, and never a Live Scan result (COUNSEL.md question 5).
  */
-import { consoleDb } from '@/lib/consoleDb';
+import { consoleDb, matchDb } from '@/lib/consoleDb';
 import { type Tx } from '@h-hallows/core/db';
 import { auditRead, type AuditContext } from '@/lib/audit';
 import {
@@ -189,7 +189,17 @@ export async function shortlistFor(
   caseId: string,
   today = new Date(),
 ): Promise<Shortlist | null> {
-  const db = await consoleDb();
+  /*
+   * THE SCREEN RUNS AS `ccn_match`, which cannot read `consents` — so "does marketing
+   * consent affect matching" is answered by the catalogue rather than by a promise. See
+   * `lib/consoleDb.ts` for the whole argument and for what the boundary does not cover.
+   *
+   * The audit and the metric below are the console's own writes and stay on the
+   * console's handle: the matcher holds no write privilege anywhere, which is deliberate
+   * — choosing who is on a bench is a read, and recording that somebody looked is not
+   * part of choosing.
+   */
+  const db = await matchDb();
   const result = await screenCase(db, caseId, today);
   if (!result) return null;
 

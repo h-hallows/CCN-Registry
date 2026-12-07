@@ -75,3 +75,65 @@ export async function consoleDb(): Promise<ConsoleDb> {
     transaction: (fn) => withRole(handle, 'ccn_console', operatorClaims(), fn),
   };
 }
+
+/**
+ * The handle the shortlist computation runs on, which cannot read who agreed to be
+ * advertised.
+ *
+ * WHY A SECOND HANDLE. Conditioning referrals on marketing consent is a control
+ * indicium under § 1812.5095(b): a registry that sends more work to providers who agree
+ * to appear in its advertising is paying for publicity in the one currency a referred
+ * provider's income depends on. The usual answer is a policy promise, and a policy
+ * promise about this is unprovable — anybody can make it and nobody can demonstrate it.
+ *
+ * `ccn_match` (core migration 0052) holds SELECT on the five tables a shortlist is
+ * computed from, no write privilege anywhere, and no access at all to `consents`,
+ * `testimonials` or `referral_feedback`. So the question has an answer in the catalogue:
+ * the code that chooses providers runs as a role that cannot see the column. The claim
+ * `consent.marketing-is-free` is bound to the test that asserts it.
+ *
+ * `testimonials` and `referral_feedback` are out of reach for the same reason in two
+ * other registers: a shortlist that consulted satisfaction feedback would be provider
+ * discipline by another name (I7), and one that consulted public praise would be I18.
+ *
+ * WHAT IT IS NOT. `ccn_console` is a member of `ccn_match` — it has to be, or it could
+ * not drop into it — so a code path could `RESET ROLE` and read the table. The boundary
+ * holds against a query that forgets, a join somebody adds, and a screen that reaches
+ * for a column because it is there. It does not hold against a query written to defeat
+ * it. I16 is this codebase's standing lesson about believing a control is stronger than
+ * it is, and `CCN-core: tests/consoleRole.test.ts` carries the argument the operator
+ * accepted when they allowed the membership.
+ */
+export async function matchDb(): Promise<ConsoleDb> {
+  const handle = await getDb();
+  return {
+    query: (sql, params) =>
+      withRole(handle, 'ccn_match', operatorClaims(), (tx) => tx.query(sql, params)),
+    transaction: (fn) => withRole(handle, 'ccn_match', operatorClaims(), fn),
+  };
+}
+
+/**
+ * Drop an OPEN transaction to the matcher for the length of one screen, and come back.
+ *
+ * The publish path re-runs the identical screen inside the transaction that writes the
+ * bench, so that a provider who lapsed between the operator looking and the operator
+ * clicking is refused by name — that atomicity is the point of it, and it means the
+ * screen cannot be moved out to its own `matchDb()` transaction.
+ *
+ * `RESET ROLE` rather than `SET LOCAL ROLE ccn_console`: after dropping, the current
+ * role is `ccn_match`, which is a member of nothing, so it cannot switch back by name.
+ * `RESET ROLE` returns to the session's own role, which is the role the connection
+ * authenticated as — `ccn_console` on a deployment.
+ */
+export async function screeningAsMatcher<T>(
+  tx: Tx,
+  fn: () => Promise<T>,
+): Promise<T> {
+  await tx.query(`SET LOCAL ROLE ccn_match`);
+  try {
+    return await fn();
+  } finally {
+    await tx.query(`RESET ROLE`);
+  }
+}

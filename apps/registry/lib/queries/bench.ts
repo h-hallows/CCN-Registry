@@ -16,7 +16,7 @@
  * whose Live Scan lapsed between the operator looking at the list and pressing the button
  * is refused by name.
  */
-import { consoleDb } from '@/lib/consoleDb';
+import { consoleDb, screeningAsMatcher } from '@/lib/consoleDb';
 import { type Tx } from '@h-hallows/core/db';
 import { audit, auditRead, type AuditContext } from '@/lib/audit';
 import { insertTimeline, SKILLED_CARE_TYPES } from '@/lib/domain/referral';
@@ -207,7 +207,14 @@ export async function publishBench(
     if (!kase) throw new BenchError('Case not found.');
     if (kase.status === 'ended') throw new BenchError('This engagement has ended.');
 
-    const screen = await screenCase(tx, input.caseId, now);
+    /*
+     * The identical screen, inside this transaction so a provider who lapsed between
+     * the operator looking and the operator clicking is refused by name — and dropped
+     * to `ccn_match` for the length of it, so the publish path cannot read marketing
+     * consent either. A boundary that held on the read screen and not on the publish
+     * screen would be a boundary on the half nobody acts from.
+     */
+    const screen = await screeningAsMatcher(tx, () => screenCase(tx, input.caseId, now));
     if (!screen) throw new BenchError('Case not found.');
 
     const eligible = new Map(screen.eligible.map((e) => [e.providerId, e] as const));
