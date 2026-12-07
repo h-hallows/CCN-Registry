@@ -5,6 +5,7 @@ import {
   type FunnelRow, type LeakageRow, type Trend,
 } from '@/lib/queries/measure';
 import { SERVICE_FAILURE_LABEL } from '@/lib/metrics';
+import { metricStrip, type MetricStripFigures } from '@/lib/queries/metricStrip';
 import {
   Banner, Empty, monthLabel, RowLink, Section, shortDate, shortDateTime,
 } from '@/components/ui';
@@ -37,6 +38,84 @@ function Bar({ value, max, tone }: { value: number; max: number; tone?: string }
       style={{ background: 'var(--line-soft)' }}>
       <span style={{ width: `${width}%`, background: tone ?? 'var(--accent)' }} />
     </span>
+  );
+}
+
+/**
+ * The five figures at the top — work order 04 T46 and T47.
+ *
+ * T47 RETIRED A METRIC ITS OWN AUTHOR PROPOSED: operator hours per active case per
+ * month. Self-reported time tracking rises for the first two or three months of any
+ * system like this, while records that lived in somebody's head get typed in — so it
+ * would have read as the tool making her slower at exactly the moment she was deciding
+ * whether to keep using it.
+ *
+ * What replaces it goes UP when the tool is working, is computed from rows the console
+ * already writes, and cannot be self-reported: active cases held with no service failure
+ * ever recorded against them.
+ *
+ * The response-time figure is the same call the website's published claim is bound to.
+ * Deliberately: a strip showing one number while the site is bound to another is two
+ * measurements of one thing, and the second one somebody finds is the one they stop
+ * trusting. Below the sample floor it says so rather than showing a median of three
+ * cases.
+ */
+function Strip({ figures }: { figures: MetricStripFigures }) {
+  const { response } = figures;
+  const cells: { label: string; value: string; note?: string; tone?: string }[] = [
+    {
+      label: 'Open enquiries',
+      value: String(figures.openInquiries),
+      note: figures.openInquiries === 0 ? 'nothing waiting' : 'unanswered',
+      tone: figures.openInquiries > 0 ? 'var(--color-soon)' : undefined,
+    },
+    {
+      label: 'Clean active cases',
+      value: `${figures.cleanActiveCases} of ${figures.activeCases}`,
+      note: 'no service failure ever recorded',
+      tone: figures.activeCases > 0 && figures.cleanActiveCases === figures.activeCases
+        ? 'var(--color-ok)' : undefined,
+    },
+    {
+      label: 'First referral, median',
+      value: response.p50Hours === null ? '—' : `${response.p50Hours}h`,
+      note: response.p50Hours === null
+        ? `${response.n} of 8 cases needed`
+        : `${response.n} cases · ${response.p50BusinessHours ?? '—'}h in business hours`,
+    },
+    {
+      label: 'Written statements owed',
+      value: String(figures.writtenStatementsOutstanding),
+      note: figures.writtenStatementsDueNow > 0
+        ? `${figures.writtenStatementsDueNow} due by tomorrow`
+        : 'none due by tomorrow',
+      tone: figures.writtenStatementsDueNow > 0 ? 'var(--color-critical)' : undefined,
+    },
+    {
+      label: 'Credentials lapsing',
+      value: String(figures.credentialsExpiringSoon),
+      note: 'inside thirty days',
+      tone: figures.credentialsExpiringSoon > 0 ? 'var(--color-soon)' : undefined,
+    },
+  ];
+
+  return (
+    <div
+      data-metric-strip="true"
+      className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+    >
+      {cells.map((cell) => (
+        <div key={cell.label} className="card px-4 py-3">
+          <p className="text-xs" style={{ color: 'var(--ink-faint)' }}>{cell.label}</p>
+          <p className="nums mt-1 text-lg" style={{ color: cell.tone }}>{cell.value}</p>
+          {cell.note ? (
+            <p className="mt-0.5 text-[0.6875rem]" style={{ color: 'var(--ink-faint)' }}>
+              {cell.note}
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -136,7 +215,8 @@ function LeakageLine({ row }: { row: LeakageRow }) {
 export default async function MeasurePage() {
   const { ctx } = await requireOperator();
 
-  const [steps, sources, cap, hours, failed, partners] = await Promise.all([
+  const [strip, steps, sources, cap, hours, failed, partners] = await Promise.all([
+    metricStrip(ctx),
     funnel(ctx),
     bySource(ctx),
     capacity(ctx),
@@ -191,6 +271,8 @@ export default async function MeasurePage() {
           household is quietly going elsewhere.
         </p>
       </div>
+
+      <Strip figures={strip} />
 
       {notNested.length > 0 ? (
         <Banner tone="note" title="These steps are not nested, so read the column carefully">
