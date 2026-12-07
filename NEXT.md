@@ -532,6 +532,70 @@ sentence is this entry's first sentence, which is how it was caught.
 Worth a note on its own account: a "still owed" list that keeps a closed item is worse
 than one that is merely incomplete, because the next reader believes it.
 
+## Work order 04 — what landed on 7 December 2026, and what is left
+
+The spine is in. T42 (the claims register), T43 (seeded), T44 (R21), T45 (the SLA
+clock), T46 (`p50FirstReferralHours`), T55 (marketing consent and the matcher role),
+T57 (as **I18**, not I13 — that number was already in use), T61 (the re-referral
+commitment). Core v0.28.1, migrations 0050–0053, applied and verified on production.
+
+**The register found a live defect on its first run, which is the whole argument for
+it.** Three pages published "usually within the hour" — the primary call to action on
+every marketing page, `/enquire`, and the `/how-it-works` FAQ — a response-time promise
+with nothing measuring it, which § 1812.533(b)(1) attaches to the moment it is
+published. Same shape as the live WordPress site's "total safety, compliance, and
+clinical competence". The interval is gone, the offer is not, and the claim is
+registered and **withheld** until the measurement supports a sentence.
+
+### Two decisions waiting on the operator
+
+**1. `GRANT ccn_match TO ccn_console`.** Migration 0052 creates a role with SELECT on
+five tables, no writes, and no access to `consents`, `testimonials` or
+`referral_feedback` — so "does marketing consent affect matching" can be answered from
+the catalogue instead of by a promise, which is what a nine-factor analysis rewards.
+The match path cannot drop into it until the console is a member, and
+`CCN-core: tests/consoleRole.test.ts` asserts the console is a member of **no** role,
+because a membership is a `SET ROLE` away from another role's attributes.
+
+The argument for allowing it: `ccn_match` has no attributes, cannot log in, and holds
+no privilege the console lacks, so dropping into it is a step down. That turns the rule
+from "the empty set" into "the subset", which is a change to a security invariant's
+definition. The one line is in the migration, commented, with both sides, and the claim
+that depends on it is withheld. Rewriting that test was refused by the sandbox as
+undermining oversight — correctly, which is the other reason it is a decision rather
+than a commit.
+
+**2. The remaining copy.** R21 is ratcheted at `--claims-max 45` in CCN-external:
+forty-five unregistered statements of practice under `app/` and `components/`, and a
+forty-sixth fails the build. Eighty-five more are warnings in the ten curated area
+pages. None is a promise — every promise was removed rather than counted, because a
+promise is never ratcheted. Retiring the backlog is a writer's task with the claims
+register in hand, and the number may only go down.
+
+### Still to do from the work order
+
+| | | |
+|---|---|---|
+| T47 | retire the operator-hours metric for "active cases held without a service failure" | registry |
+| T48, T50 | terms of service, and the legal-page freshness gate | external, core |
+| T49 | privacy policy with actual health-information terms | external |
+| T51, T52 | `Organization` + `LocalBusiness`, and a build-time ban on medical `@type` | external, core |
+| T53, T54 | the advertising snapshot, pointed at the platform **and** at the WordPress site | external |
+| T56 | R23 — the testimonial control-claim rules | core |
+| T58 | the review request flow, with the 14-day gate and no incentive field | registry |
+| T59, T60 | the partner portal for care managers, and the § 1812.531 question in `COUNSEL.md` | external, registry |
+| T62 | publish the re-referral claim | external |
+| T63, T64 | the founder page and the after-hours posture — **her facts, nobody else's** | external |
+| T65, T66, T67 | the printed phone number (largely already true), intent-matched CTAs, one sitemap locked | external |
+| T70, T71 | first-party analytics and the funnel view | external, registry |
+| T68, T69 | the 22 posts through the lint, and the redirect map — **blocked on the migration decision** | external |
+
+And the work order's own five open questions are unanswered: the migration decision,
+whether Suite 924 is staffed, whether care managers are in scope for compensation, what
+the real after-hours posture is, and whether the § 1812.5095(f) oral disclosure happens
+today. The last one is the most serious: T37's published process step would otherwise be
+a claim with nothing behind it.
+
 ## Repository visibility — a decision, with an order
 
 All three repositories are public. No secrets, a fictional seed, both destructive
