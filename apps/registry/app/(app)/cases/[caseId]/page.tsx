@@ -12,6 +12,8 @@ import {
 } from '@/lib/queries/consent';
 import { Documents } from '@/components/Documents';
 import { PortalAccess } from '@/components/PortalAccess';
+import { ReviewRequest } from '@/components/ReviewRequest';
+import { reviewRequestState } from '@/lib/queries/reviewRequest';
 import { dueWording, URGENCY_LABEL } from '@/lib/domain/buckets';
 import {
   COMPLAINT_CONTACTS_BLOCKED, complaintContactsPanel,
@@ -89,12 +91,13 @@ export default async function CasePage({
   });
 
   /*
-   * Six independent reads. They ran one after another, which on this screen — the
+   * Ten independent reads. They ran one after another, which on this screen — the
    * densest in the console — meant the page could not start rendering until the last
    * of six serial round trips came back. Nothing below depends on anything else below.
    */
   const [
     benches, feedback, portalUsers, consents, docs, measure, primary, alternates, feeMax,
+    review,
   ] = await Promise.all([
     benchesFor(ctx, caseId),
     feedbackForCase(ctx, caseId),
@@ -109,6 +112,9 @@ export default async function CasePage({
       kase.alternateProviderIds.map((id) => getProviderWithStanding(ctx, id, now)),
     ),
     postedFeeMaximum(),
+    // T58. Reads the case's first referral, the household contact and what has already
+    // been asked; the verdict it returns is the same pre-check the trigger enforces.
+    reviewRequestState(ctx, caseId),
   ]);
   const liveBench = benches.find((b) => !b.withdrawnAt) ?? null;
   const pastBenches = benches.filter((b) => b.withdrawnAt);
@@ -637,6 +643,18 @@ export default async function CasePage({
           users={portalUsers}
           defaultName={h.dmName}
         />
+      </Section>
+
+      {/*
+        * T58, after portal access and before what the household can see, because the
+        * order on this page follows the arc of the case: give them a way in, ask them
+        * how it went, then everything they can read.
+        */}
+      <Section
+        title="Ask them how it went"
+        blurb="A public review, addressed to the person who arranged the care. Not before day fourteen, and never about the individual caregiver — I13."
+      >
+        <ReviewRequest caseId={caseId} state={review} />
       </Section>
 
       <Section

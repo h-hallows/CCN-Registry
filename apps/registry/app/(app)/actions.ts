@@ -17,6 +17,7 @@ import { requireOperator } from '@/lib/operator';
 import { messageOf } from '@/lib/domain/actionMessage';
 import { monthLabel } from '@/components/ui';
 import { addNote, logCall } from '@/lib/queries/cases';
+import { recordReviewRequest } from '@/lib/queries/reviewRequest';
 import { recordMonthHours, recordServiceFailure } from '@/lib/metrics';
 import { saveShortlistToTimeline } from '@/lib/queries/match';
 import {
@@ -1880,6 +1881,52 @@ export async function recordAlternatesAction(
         : `Standing as alternates: ${written.standing.join(', ')}.`}${short > 0
         ? ` Still ${short} short of the target of ${THIN_BENCH_TARGET}.`
         : ''}`,
+    };
+  } catch (err) {
+    return fail(messageOf(err));
+  }
+}
+
+/**
+ * Record that a review request went out — work order 04 T58.
+ *
+ * NO MAIL IS SENT FROM HERE, and that is the state of the whole system rather than a
+ * gap in this action: there is no mail provider configured, so every other outbound
+ * message in this console is a link or a text the operator copies and sends themselves.
+ * This records the fact and renders the registered wording for them to send. When a
+ * provider arrives, the send goes through `notifyOperator`'s outbox and this action
+ * does not change.
+ *
+ * THE RECIPIENT KIND IS NOT IN THE FORM. It is derived from the address, in
+ * `recordReviewRequest`, by comparing it with the household's own — the same decision
+ * the enquiry form's disclosure branch got, and for the same reason: a client-supplied
+ * "this is the household contact" is the caller's characterisation of the question the
+ * column exists to answer.
+ */
+export async function recordReviewRequestAction(
+  _prev: ActionState | undefined, form: FormData,
+): Promise<ActionState> {
+  const { ctx } = await requireOperator();
+  try {
+    const parsed = z.object({
+      caseId: uuid,
+      recipientName: z.string().trim().min(1, 'Who is it going to?'),
+      recipientEmail: z.string().trim().email('That is not an address we could send to.'),
+      overrideReason: z.string().trim().optional(),
+    }).parse({
+      caseId: form.get('caseId'),
+      recipientName: form.get('recipientName'),
+      recipientEmail: form.get('recipientEmail'),
+      overrideReason: form.get('overrideReason') ?? undefined,
+    });
+
+    await recordReviewRequest(ctx, parsed);
+
+    revalidatePath(`/cases/${parsed.caseId}`);
+    return {
+      ok: 'Recorded. Send the wording above as it stands — it is the registered text, '
+        + 'and it is what keeps the request from asking for something we could not '
+        + 'publish.',
     };
   } catch (err) {
     return fail(messageOf(err));
