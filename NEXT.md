@@ -617,17 +617,47 @@ testimonial rules, enforced in TypeScript and in a trigger with a test that asks
 **T60** (COUNSEL.md q22), **T62** (the re-referral claim, rendering), **T67** (one
 sitemap, locked by eight assertions).
 
+Since then, on 7 December: **T63** (the founder page, which 404s in production until
+five facts are supplied), **T64** (hours beside the number, feeding
+`openingHoursSpecification` only when they exist), **T65** (printed phone, verified at
+16.96px, non-overflowing at 288 CSS px, header sticky), **T66** (the CTA named after
+what the visitor picked), **T70** (first-party events — core 0057, `/api/event`, the
+privacy notice corrected to match), **T71** (the funnel on `/measure`, with the
+cost-page and phone notes beside the figures) and **T58** (core 0058 and the console
+screen).
+
 | | | |
 |---|---|---|
-| T58 | the review request flow — addressed to the household contact, gated to day 14, no incentive field | registry |
 | T59 | the partner portal aimed at care managers, with the one-page PDF generated from claim ids | external |
-| T63 | the founder page — **her facts, nobody else's**, and it must refuse to render with a `pending` block left in | external |
-| T64 | hours and the real after-hours posture, feeding `openingHoursSpecification` | core, external |
-| T65 | the printed phone number — already text and a `tel:` link; what is left is sticky-on-scroll, 200% zoom and a test | external |
-| T66 | intent-matched CTAs, branched by provider type, carrying the disclosure branch | external |
-| T70 | first-party analytics, no third-party script on any route that collects health information | external |
-| T71 | the funnel view, with the cost-page interpretation note so a drop in enquiries is not read as failure | registry |
 | T68, T69 | the 22 posts through the lint, and the redirect map — **blocked on the migration decision** | external |
+
+### Migrations do not reach production by themselves — found 7 December 2026
+
+Nothing deploys them. A person runs `db:migrate` with the production connection string,
+and until T70 nothing anywhere reported whether that had happened for a given release.
+This table said "thirty-one migrations applied" from the day the database was
+provisioned; core is on fifty-eight.
+
+That gap is probably closed — the public build's claims gate queries live tables and has
+been passing — but "probably" is the wrong state for the question "does the schema this
+build was compiled against exist", and the failure it hides is silent: CI runs against
+its own fully migrated database, so a build expecting a table a migration has not created
+compiles, deploys, and fails on the first request that touches it.
+
+`/api/health` on CCN-external now answers it. The body carries a `migrations` key with
+the applied count and, when the deployment is behind, the first five missing file names
+— and the route answers **503** rather than reporting it in a body nobody reads. Check it
+after every deploy that ships a migration:
+
+```
+curl -s https://<the site>/api/health | jq .migrations
+```
+
+**Migrations 0032–0058 need confirming against production, and 0057 and 0058 need
+applying if they are not there.** The funnel writes to `site_events` and the review
+request to `review_requests`; the first fails quietly by design (a lost measurement must
+never take a page down) and the second fails loudly at the operator, which is correct
+and is still a broken screen.
 
 ### What the work order got wrong, and where it is recorded
 
