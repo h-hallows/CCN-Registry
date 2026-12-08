@@ -670,6 +670,46 @@ definition in the catalogue, because a behavioural sweep only ever proves today'
 `lapsed_required_credentials()` the bench trigger uses. Sabotaged both ways before it
 shipped.
 
+### Could another agency use this? Not yet, and the answer is a decision — 8 December 2026
+
+Raised because it was asked. The honest answer is that **this platform is single-tenant
+and nothing in it is scoped to an agency**, and that is not an oversight: there was one
+business, so "operator" meant "us".
+
+What that means concretely. Row-level security separates four AUDIENCES — families,
+providers, partners, operators — and the operator policies are `FOR ALL USING
+(is_operator())`. There is no tenant column on `households`, `cases`, `providers`,
+`referrals` or anything else, so a second agency's operator would read the first
+agency's families on the day they signed in. The `/people` screen added today makes
+granting console access easy, which makes this sharper rather than softer: the grant is
+all-or-nothing by construction and the screen says so in those words.
+
+So this is a decision to take before anybody builds toward it, for the same reason T60's
+compensation question is: the architecture of a multi-tenant system differs from a
+single-tenant one in every table, and retrofitting a tenant key onto a schema with
+sixty migrations and a row-level-security matrix is a different and much worse job than
+starting with one.
+
+Three things it would need, in order:
+
+1. **A tenant key on every root table**, with the RLS matrix rewritten to scope operator
+   policies by it rather than by `is_operator()` alone. Every one of the roughly thirty
+   policies, and the SECURITY DEFINER projections, which currently answer "is the caller
+   an operator" and would have to answer "an operator of WHICH agency".
+2. **An answer on the statutory position.** Each agency is its own registry under
+   Chapter 7 with its own § 1812.533(b)(1) exposure, its own fee schedule, its own
+   assignment log and its own complaint contacts — several of which this schema holds as
+   single values today. The claims register in particular is one register for one
+   business; a sentence another agency publishes is their claim, not ours.
+3. **An answer on what we become.** Holding another agency's household health records
+   makes this business their processor, which reopens COUNSEL q4 (the HIPAA posture) as
+   a different question from the one it is now, and brings CCPA service-provider terms
+   with it.
+
+None of that is work to start today. What matters today is that nobody builds a feature
+on the assumption that it is already true, and that the `/people` screen is understood
+for what it is: a grant of access to **everything on this deployment**.
+
 ### Migrations do not reach production by themselves — found 7 December 2026
 
 Nothing deploys them. A person runs `db:migrate` with the production connection string,

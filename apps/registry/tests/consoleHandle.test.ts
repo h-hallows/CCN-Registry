@@ -40,11 +40,13 @@ const MAY_USE_THE_OWNER_HANDLE: Record<string, string> = {
     + ' the link request and the sign-out delete — goes through consoleDb() as of'
     + ' 6 December 2026, because DATABASE_URL names ccn_console and a claimless write to'
     + ' users or auth_tokens matches no policy.',
-  'app/api/health/route.ts':
+  'lib/schemaState.ts':
     'For `handle.driver` only, which is a field and not a statement: consoleDb() hands'
     + ' back query and transaction and nothing else, on purpose. The _migrations read'
     + ' itself goes through consoleDb() — claimless it would return zero rows, and zero'
-    + ' rows here is not an error, it is a healthy database reported as having no schema.',
+    + ' rows here is not an error, it is a healthy database reported as having no schema.'
+    + ' This was app/api/health/route.ts until 8 December 2026, when the front page'
+    + ' started asking the same question and two copies of the answer became the risk.',
 };
 
 const DIRS = ['lib', 'app'];

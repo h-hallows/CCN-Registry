@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { mailConfigured, sendMail } from '@h-hallows/core/mail';
 import { signInOrigin } from '@h-hallows/core/env';
-import { getOperator, requestMagicLink } from '@/lib/auth';
+import { getOperator, operatorCount, requestMagicLink } from '@/lib/auth';
 
 export default async function LoginPage({
   searchParams,
@@ -46,6 +46,20 @@ export default async function LoginPage({
   if (params.error === 'origin') {
     try { signInOrigin(process.env, 'console'); } catch { originIsUnset = true; }
   }
+
+  /*
+   * NOBODY AT ALL IS A FACT WORTH SAYING ON THIS PAGE, and LAUNCH.md has warned about it
+   * since the day it was written: "Nobody can sign in without it, and the form gives the
+   * same answer either way, so an empty value looks like success." That warning lived in
+   * a file, and the deployment it was about said "if that address is on file, a sign-in
+   * link has been sent" to somebody who could never receive one.
+   *
+   * A count, never an address. "This console has nobody who may sign in" is a statement
+   * about how the deployment is configured, which is the same category as the two
+   * banners above and is checked the same way — by asking the deployment. Which
+   * addresses are listed is a different question and is not answered here.
+   */
+  const nobodyMaySignIn = (await operatorCount()) === 0;
 
   async function sendLink(formData: FormData) {
     'use server';
@@ -143,6 +157,42 @@ export default async function LoginPage({
             browser asked for, because that address is supplied by whoever is asking.
             Set <code>CONSOLE_URL</code> to this console&rsquo;s origin. Nothing was sent
             and no token was issued.
+          </p>
+        ) : null}
+
+        {nobodyMaySignIn ? (
+          <p
+            className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
+            style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
+          >
+            Nobody may sign in to this console yet. <code>OPERATOR_EMAILS</code> is empty
+            and no operator account exists, so a link cannot be issued to any address —
+            including yours. <code>LAUNCH.md</code> has the step. The form below will
+            answer as though it worked, which is why this says so.
+          </p>
+        ) : null}
+
+        {params.error === 'not_an_operator' ? (
+          <p
+            className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
+            style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
+          >
+            That link is good, and that address is not an operator here. It has an
+            account on the family and provider side of the platform instead, and one
+            address cannot be both. Your link has not been used up — ask whoever runs
+            this console to grant that address console access, then open the same link
+            again.
+          </p>
+        ) : null}
+
+        {params.error === 'disabled' ? (
+          <p
+            className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
+            style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
+          >
+            That link is good, and console access for that address has been withdrawn.
+            Nothing is wrong with the link; the account is closed. Whoever runs this
+            console can restore it.
           </p>
         ) : null}
 

@@ -113,6 +113,7 @@ const PAGES: Page[] = [
   { name: 'requests', load: () => import('@/app/(app)/requests/page') },
   { name: 'submissions', load: () => import('@/app/(app)/submissions/page') },
   { name: 'partners', load: () => import('@/app/(app)/partners/page') },
+  { name: 'people', load: () => import('@/app/(app)/people/page') },
   { name: 'compliance', load: () => import('@/app/(app)/compliance/page') },
   { name: 'measure', load: () => import('@/app/(app)/measure/page') },
   { name: 'rates', load: () => import('@/app/(app)/rates/page') },

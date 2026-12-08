@@ -24,6 +24,7 @@ const NAV = [
   { href: '/rates', label: 'Rates' },
   { href: '/advertising', label: 'Advertising' },
   { href: '/audit', label: 'Audit' },
+  { href: '/people', label: 'People' },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {

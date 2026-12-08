@@ -92,7 +92,7 @@ the site goes on serving what it was built with.
 | | |
 |---|---|
 | `DATABASE_URL`, `DIRECT_URL` | injected by step 1 if you provisioned it here. |
-| `OPERATOR_EMAILS` | who may request a sign-in link. Nobody can sign in without it, and the form gives the same answer either way, so an empty value looks like success. |
+| `OPERATOR_EMAILS` | who may request a sign-in link. This is the BOOTSTRAP only: one address is enough, and everybody after that is added from `/people` inside the console, where the grant has an actor, a time and a withdrawal. An empty value used to look like success — the console's front page and `/api/health` now both say "nobody may sign in" out loud. |
 | `RESEND_API_KEY` + `MAIL_FROM` | same two, same reason. |
 | `PORTAL_URL` | `https://ccn-external.vercel.app` — where a family, a nurse or a partner is sent when this console grants them access. On a production build it has **no default**: with neither this nor `NEXT_PUBLIC_SITE_URL` set, a grant refuses rather than minting a link to localhost, and refuses before writing anything. |
 
@@ -113,7 +113,32 @@ the false entry § 1812.533(b)(1) is about — so the console's advertising scre
 hole and deliberately does not offer a button to fill it. Every deploy made before the
 secret exists is a day the trailing-year record cannot answer for.
 
-## 5. Getting in before a mail domain is verified
+## 5. Mail, which is the only thing stopping anybody signing in
+
+**One mail provider unblocks all four audiences.** The operator console and the family,
+nurse and partner portals both refuse to issue a sign-in link when no mailer is
+configured — deliberately, because a link is a bearer credential and the alternative is
+printing it to a log. So with `RESEND_API_KEY` and `MAIL_FROM` unset, as they are today,
+nobody can sign in to anything, and the only way in is the terminal below.
+
+**THE TRADING NAME DOES NOT BLOCK THIS, and the table at the foot of this file said it
+did.** Resend wants a domain IT has verified for the `From` header. It does not care
+which domain, and it has never cared what the business is called. Any domain already
+under your control can be verified in about fifteen minutes of DNS, and `MAIL_FROM` can
+move to the real one the day there is one — changing it is one variable and a redeploy.
+Waiting for counsel in order to send yourself an email was the wrong shape of problem,
+and it cost roughly a month of nobody being able to open their own tool.
+
+The one thing to know about the shortcut: Resend's own `onboarding@resend.dev` sender
+needs no domain at all, and will only deliver to the address that owns the Resend
+account. That gets ONE person in. It does not reach a second operator and it does not
+reach a single household, so it is a way to look at the console this afternoon rather
+than a configuration to leave in place.
+
+Set both variables in BOTH Vercel projects. They are separate deployments and neither
+reads the other's environment.
+
+## 5a. Getting in before a mail domain is verified
 
 `MAIL_FROM` needs a verified domain, which waits on the trading name, which waits on
 counsel. Until then mint a sign-in link yourself from a machine that can reach the
@@ -133,9 +158,24 @@ https://ccn-external.vercel.app/api/health
 https://ccn-registry.vercel.app/api/health
 ```
 
-The console's reports driver, reachability and pending migrations. The public site's
-reports the database and which brand facts are still missing, and neither returns
-anything about any household or provider.
+Both now carry a `signIn` block — whether a link can be issued at all, which mail driver
+resolved, and for the console a COUNT of who may ask for one. That block exists because
+this endpoint could report a perfectly healthy database on a deployment where nobody
+could get in, which was the live state for about a month:
+
+```bash
+curl -s https://ccn-registry.vercel.app/api/health | jq .signIn
+curl -s https://ccn-external.vercel.app/api/health | jq .signIn
+```
+
+The console's also reports driver, reachability and pending migrations. The public
+site's reports the database, the migration drift and which brand facts are still
+missing. Neither returns anything about any household or provider, and neither ever
+returns a value — only names, counts and sentences.
+
+The console's **front page** says the same three things in English, without signing in:
+what the tool is, whether this deployment can sign anybody in, and what is missing if it
+cannot. That is what it is for — the page somebody lands on when they cannot get in.
 
 ## What is still owed, and by whom
 
@@ -144,7 +184,7 @@ than merely live.
 
 | | Owner |
 |---|---|
-| The trading name, as filed — HSC § 1726(b), 22 CCR § 74600(b), Civ. Code § 1812.533(b)(4). Blocks the name, the domain, `MAIL_FROM`, and therefore signing in. | Counsel |
+| The trading name, as filed — HSC § 1726(b), 22 CCR § 74600(b), Civ. Code § 1812.533(b)(4). Blocks the public name and the domain. **It does not block `MAIL_FROM` and never did** — Resend verifies a domain, not a business name, and § 5 above has the correction. This line said it blocked signing in, and that sentence is why nobody could open their own tool for a month. | Counsel |
 | The § 1812.533(b)(4) nurses' registry residence disclosure and the § 1812.5095(d) provider notice. These are **drafts**. Until counsel clears them **no referral may lawfully be made**, so the console cannot be used for its primary purpose. | Counsel |
 | A business telephone number or street address — § 1812.533(b)(2). Every public page wants one. | Operator |
 | The two figures on `/pricing`: `NEXT_PUBLIC_FEE_PCT` and `NEXT_PUBLIC_FEE_TERMS`, from the schedule actually posted in the console. § 1812.527 expects a registry to post it. | Operator |

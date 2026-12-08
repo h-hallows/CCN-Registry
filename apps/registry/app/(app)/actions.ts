@@ -28,6 +28,9 @@ import {
   restorePortalAccess, revokePortalAccess, type PortalSubjectKind,
 } from '@/lib/domain/portalAccess';
 import { addPartner, attachReferralToPartner } from '@/lib/queries/partners';
+import {
+  grantConsoleAccess, withdrawConsoleAccess,
+} from '@/lib/queries/consoleAccess';
 import { convertInquiry, turnAwayInquiry } from '@/lib/queries/intake';
 import {
   declineApplicant, onboardApplicant,
@@ -1928,6 +1931,60 @@ export async function recordReviewRequestAction(
         + 'and it is what keeps the request from asking for something we could not '
         + 'publish.',
     };
+  } catch (err) {
+    return fail(messageOf(err));
+  }
+}
+
+/**
+ * Console access — the grant that lets another person read every household here.
+ *
+ * NO EMAIL IS SENT FROM THIS ACTION, deliberately, and the screen says so. Granting
+ * access and delivering a sign-in link are two acts, and on a deployment with no mail
+ * provider the second one cannot happen at all — so an action that tried to do both
+ * would either fail halfway, leaving a grant nobody knows about, or report success for
+ * something that did not occur. The grant is recorded; the person then asks for their
+ * own link from the sign-in page, which is the path that works whether or not mail is
+ * configured today.
+ */
+export async function grantConsoleAccessAction(
+  _prev: ActionState | undefined, form: FormData,
+): Promise<ActionState> {
+  const { ctx } = await requireOperator();
+  try {
+    const parsed = z.object({
+      email: z.string().trim().email('That is not an address somebody could sign in with.'),
+      displayName: z.string().trim().max(120).optional(),
+    }).parse({
+      email: form.get('email'),
+      displayName: form.get('displayName') ?? undefined,
+    });
+
+    await grantConsoleAccess(ctx, {
+      email: parsed.email,
+      displayName: parsed.displayName ?? '',
+    });
+
+    revalidatePath('/people');
+    return {
+      ok: `${parsed.email.trim().toLowerCase()} may now sign in. Tell them to open the `
+        + 'sign-in page and ask for a link — the link goes to their address, not to '
+        + 'yours, and nothing was sent by this screen.',
+    };
+  } catch (err) {
+    return fail(messageOf(err));
+  }
+}
+
+export async function withdrawConsoleAccessAction(
+  _prev: ActionState | undefined, form: FormData,
+): Promise<ActionState> {
+  const { ctx } = await requireOperator();
+  try {
+    const userId = uuid.parse(form.get('userId'));
+    await withdrawConsoleAccess(ctx, userId);
+    revalidatePath('/people');
+    return { ok: 'Access withdrawn, and their sessions ended.' };
   } catch (err) {
     return fail(messageOf(err));
   }

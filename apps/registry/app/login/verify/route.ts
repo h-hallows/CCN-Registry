@@ -13,6 +13,20 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest): Promise<void> {
   const token = request.nextUrl.searchParams.get('token');
-  const operator = token ? await consumeMagicLink(token) : null;
-  redirect(operator ? '/today' : '/login?error=link');
+  if (!token) redirect('/login?error=link');
+
+  const outcome = await consumeMagicLink(token);
+  if (outcome.ok) redirect('/today');
+
+  /*
+   * THE REASON TRAVELS, and the reason it may is that the person reading it has already
+   * proved they hold the mailbox the link was sent to. This said `?error=link` for all
+   * three — so an operator whose address is also a portal account was told their link
+   * had expired, every time, and the only advice on the page was to request another.
+   *
+   * `error=link` stays the answer for a bad or spent token, which is also the answer a
+   * stranger guessing tokens gets. The other two are only reachable by somebody holding
+   * a live one.
+   */
+  redirect(`/login?error=${outcome.why === 'invalid' ? 'link' : outcome.why}`);
 }

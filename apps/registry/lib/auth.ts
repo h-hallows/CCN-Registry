@@ -48,6 +48,61 @@ export function isPermittedOperator(email: string): boolean {
 }
 
 /**
+ * Whether this address may be sent a sign-in link: the environment list, OR an operator
+ * account somebody already granted.
+ *
+ * WHY THE DATABASE IS NOW PART OF THE ANSWER. `OPERATOR_EMAILS` is an environment
+ * variable on a hosting provider. Adding the second person to this console therefore
+ * meant editing a deployment and redeploying — and because every `NEXT_PUBLIC_*` value
+ * is compiled in, a redeploy is not a small act. So in practice there was one operator,
+ * and the documented way to add another was a task for whoever holds the Vercel login.
+ *
+ * The environment list stays, as the BOOTSTRAP: it is how the first operator exists on
+ * a deployment with an empty database, and nothing can remove it. After that the
+ * register is the database, where a grant is made by an operator who is already in,
+ * recorded in `audit_log` under `operator_account`, and withdrawn by setting
+ * `disabled_at` — none of which an environment variable can do.
+ *
+ * WHAT THIS DOES NOT WIDEN. The grant is still the authorisation; this only decides who
+ * may be SENT a link. The link goes to the address, `consumeMagicLink` still requires
+ * role 'operator' and a null `disabled_at`, and a disabled account is refused here as
+ * well so a withdrawn operator cannot keep requesting mail.
+ */
+export async function mayRequestLink(email: string): Promise<boolean> {
+  if (isPermittedOperator(email)) return true;
+  const { query } = await consoleDb();
+  const [row] = await query<{ id: string }>(
+    `SELECT id FROM users
+      WHERE email = $1 AND role = 'operator' AND disabled_at IS NULL`,
+    [email.trim().toLowerCase()],
+  );
+  return Boolean(row);
+}
+
+/**
+ * How many people may sign in to this console at all.
+ *
+ * For the readiness panel on the front page and `/api/health`. A COUNT and never an
+ * address: "nobody can sign in to this deployment" is a fact about the deployment that
+ * its own front page should say out loud — LAUNCH.md warns that an empty
+ * `OPERATOR_EMAILS` looks exactly like success, because the login form answers the same
+ * either way — but who they are is not a stranger's business.
+ */
+export async function operatorCount(): Promise<number> {
+  const fromEnv = new Set(permittedEmails());
+  try {
+    const { query } = await consoleDb();
+    const rows = await query<{ email: string }>(
+      `SELECT email FROM users WHERE role = 'operator' AND disabled_at IS NULL`);
+    for (const row of rows) fromEnv.add(row.email.trim().toLowerCase());
+  } catch {
+    // No database is a state the front page reports on its own line. The environment
+    // list is still a true answer to "could anybody bootstrap in".
+  }
+  return fromEnv.size;
+}
+
+/**
  * Issue a magic link. Returns the URL so a development caller can print it. The caller
  * must not reveal to the browser whether the address was permitted.
  */
@@ -55,7 +110,7 @@ export async function requestMagicLink(
   email: string,
   origin: string,
 ): Promise<{ url: string } | null> {
-  if (!isPermittedOperator(email)) return null;
+  if (!(await mayRequestLink(email))) return null;
 
   /*
    * `consoleDb()` rather than the raw handle, as of 6 December 2026, and the reason is
@@ -90,8 +145,26 @@ export async function requestMagicLink(
   return { url: `${origin}/login/verify?token=${token}` };
 }
 
+/**
+ * Why a link did not work, when it did not.
+ *
+ * `not_an_operator` is the one worth having, and it is not hypothetical: `users` is ONE
+ * table for all four audiences, and `requestMagicLink`'s upsert does not change the role
+ * of an address that is already there. So an operator whose address is also a family's
+ * or a partner's portal account gets a link that is minted correctly, delivered
+ * correctly, and refused at the last step — and the page said "that sign-in link is no
+ * longer valid", which is false and sends them to request another one, forever.
+ *
+ * Telling them which it is costs nothing: by the time this is reported, the caller is
+ * holding a secret that only the right mailbox received. The token is NOT consumed for
+ * these two, because the link is not the problem and burning it helps nobody.
+ */
+export type LinkRefusal = 'invalid' | 'not_an_operator' | 'disabled';
+
 /** Consume a magic-link token and start a session. Single use. */
-export async function consumeMagicLink(token: string): Promise<Operator | null> {
+export async function consumeMagicLink(
+  token: string,
+): Promise<{ ok: true; operator: Operator } | { ok: false; why: LinkRefusal }> {
   /*
    * ONE TRANSACTION, WITH THE OPERATOR CLAIM, and both halves of that are changes.
    *
@@ -129,7 +202,25 @@ export async function consumeMagicLink(token: string): Promise<Operator | null> 
                 (SELECT role FROM users WHERE id = t.user_id)         AS role`,
     [hash(token)],
   );
-  if (!row) return null;
+  if (!row) {
+    /*
+     * THE DIAGNOSTIC RUNS ONLY ON THE FAILURE PATH, and the consume above is untouched.
+     *
+     * It would be tidier to select first and then decide — and it would reintroduce the
+     * race the single conditional UPDATE exists to close: two requests carrying the same
+     * link would both read it as unconsumed. So the atomic statement stays exactly as it
+     * was, and this read happens only when it matched nothing, to work out which of
+     * three things is true. It cannot be reached with a usable link.
+     */
+    const [why] = await query<{ role: string; disabled: boolean }>(
+      `SELECT u.role, (u.disabled_at IS NOT NULL) AS disabled
+         FROM auth_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = $1 AND t.consumed_at IS NULL AND t.expires_at > now()`,
+      [hash(token)],
+    );
+    if (!why) return { ok: false, why: 'invalid' };
+    return { ok: false, why: why.disabled ? 'disabled' : 'not_an_operator' };
+  }
 
   const sessionToken = randomBytes(32).toString('base64url');
   /*
@@ -188,7 +279,7 @@ export async function consumeMagicLink(token: string): Promise<Operator | null> 
    * stop.
    */
   await audit({ actor: operator.email, action: 'create', entity: 'operator_session' });
-  return operator;
+  return { ok: true as const, operator };
   });
 }
 
