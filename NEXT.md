@@ -623,13 +623,52 @@ five facts are supplied), **T64** (hours beside the number, feeding
 16.96px, non-overflowing at 288 CSS px, header sticky), **T66** (the CTA named after
 what the visitor picked), **T70** (first-party events — core 0057, `/api/event`, the
 privacy notice corrected to match), **T71** (the funnel on `/measure`, with the
-cost-page and phone notes beside the figures) and **T58** (core 0058 and the console
-screen).
+cost-page and phone notes beside the figures), **T58** (core 0058 and the console
+screen) and **T59** (the partner surface for care managers — core 0059, three screens
+and the handout).
 
 | | | |
 |---|---|---|
-| T59 | the partner portal aimed at care managers, with the one-page PDF generated from claim ids | external |
 | T68, T69 | the 22 posts through the lint, and the redirect map — **blocked on the migration decision** | external |
+
+That leaves the work order closed except for the two posts tasks, which are waiting on a
+decision nobody has made rather than on work nobody has done.
+
+### The handout is a rendering of the register — T59, 8 December 2026
+
+The part of T59 worth recording here, because it is the first document this platform
+produces that nothing can correct after it leaves.
+
+`CCN-external/lib/claimSheet.ts` assembles a one-page PDF from claim ids and refuses two
+things: an id no claim is registered under, and a claim the register has not placed on
+`/partner/sheet`. The second refusal fired on the first run, over
+`response.first-referral-24h` — the withheld response-time claim — and the answer was to
+add the surface to the register rather than to loosen the check, so the sheet has six
+sections today and seven on the day that measurement supports a sentence. Nobody will
+edit a document for that to happen.
+
+`CCN-external/lib/pdf.ts` writes the file by hand, in about two hundred lines, rather than adding a
+headless browser or a font library to a five-dependency repository. Uncompressed on
+purpose: the sentences are legible in the bytes, so `CCN-external/tests/claimSheet.test.ts` reassembles
+the drawn text and compares the DOCUMENT against the REGISTER. A one-word paraphrase
+fails it, which was checked by making one.
+
+Rendering a copy is also what found the § 1812.533(b)(2) point: a sheet handed to a
+family by somebody recommending the registry is an advertisement, so it carries the
+registry's correct name and a contact or the route answers 503 instead of generating it.
+
+### Core 0059 — a fact a professional states, which is not a key
+
+`inquiries.referrer -> continuity` records how long a referring professional stays in the
+family's life, in a five-value vocabulary with a CHECK behind it. The test that matters
+is the one saying it grants nothing: `partner_referrals()` returns the identical
+projection for every value, asserted behaviourally and again against the function's own
+definition in the catalogue, because a behavioural sweep only ever proves today's list.
+
+`partner_availability()` gives a signed-in partner head counts by area and licence level
+— no names, no rates, not even an average, and I12-filtered through the same
+`lapsed_required_credentials()` the bench trigger uses. Sabotaged both ways before it
+shipped.
 
 ### Migrations do not reach production by themselves — found 7 December 2026
 

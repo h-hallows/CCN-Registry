@@ -6,6 +6,7 @@ import {
   Banner, CARE_LABEL, Empty, RowLink, Section, shortDateTime,
 } from '@/components/ui';
 import { URGENCY_LABEL } from '@/lib/domain/buckets';
+import { CONTINUITY_LABEL, isContinuityRole } from '@h-hallows/core/domain';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,6 +127,21 @@ export default async function Intake() {
                   {q.referrer.patientInitials
                     ? `, about ${String(q.referrer.patientInitials)}` : null}
                   . They confirmed the family agreed.
+                  {/*
+                    * T59 — AND WHETHER THEY ARE STILL THERE AFTERWARDS, which is the
+                    * only reason the field was worth asking for. A care manager who
+                    * stays engaged is the person most likely to hear first that a
+                    * match is wrong, and the fourteen-day window is short enough that
+                    * knowing who else is listening changes who gets called.
+                    *
+                    * It is what they said about themselves and nothing more: it opens
+                    * no door, and `partner_referrals()` does not consult it. Rendered
+                    * through core's label rather than the stored value, so the console
+                    * and the form cannot describe the same answer differently.
+                    */}
+                  {isContinuityRole(q.referrer.continuity)
+                    ? ` They say: ${CONTINUITY_LABEL[q.referrer.continuity].toLowerCase()}.`
+                    : null}
                 </p>
               ) : null}
             </div>
