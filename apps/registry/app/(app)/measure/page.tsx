@@ -6,6 +6,8 @@ import {
 } from '@/lib/queries/measure';
 import { SERVICE_FAILURE_LABEL } from '@/lib/metrics';
 import { metricStrip, type MetricStripFigures } from '@/lib/queries/metricStrip';
+import { siteFunnel } from '@/lib/queries/siteFunnel';
+import { SiteFunnel } from '@/components/SiteFunnel';
 import {
   Banner, Empty, monthLabel, RowLink, Section, shortDate, shortDateTime,
 } from '@/components/ui';
@@ -215,7 +217,7 @@ function LeakageLine({ row }: { row: LeakageRow }) {
 export default async function MeasurePage() {
   const { ctx } = await requireOperator();
 
-  const [strip, steps, sources, cap, hours, failed, partners] = await Promise.all([
+  const [strip, steps, sources, cap, hours, failed, partners, site] = await Promise.all([
     metricStrip(ctx),
     funnel(ctx),
     bySource(ctx),
@@ -229,6 +231,13 @@ export default async function MeasurePage() {
      * this number next gets it from the same call.
      */
     partnerPopulation(),
+    /*
+     * T71. The half of the journey that happens before a case exists — `site_events`
+     * rather than `metric_events`, and nothing joins the two: a join would mean the
+     * public site's events carried an identifier that reached the case, which is the
+     * one thing core migration 0057 refuses.
+     */
+    siteFunnel(ctx),
   ]);
 
   /*
@@ -288,6 +297,13 @@ export default async function MeasurePage() {
           </p>
         </Banner>
       ) : null}
+
+      {/*
+        * THE SITE'S FUNNEL ABOVE THE CASE FUNNEL, which is the order the journey
+        * happens in and not the order the screens were built in. The one below starts
+        * at "an enquiry arrived"; this one asks how many people got that far.
+        */}
+      <SiteFunnel figures={site} />
 
       <Section
         title="The funnel"
