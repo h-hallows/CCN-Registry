@@ -27,11 +27,25 @@ Supabase rather than Neon because the architecture spec puts all four portal rol
 Supabase Auth; standing Postgres up elsewhere now means moving it later.
 
 Then apply the schema from your own machine — there is deliberately no migration step in
-either deployment, so nothing can migrate a live database on a push:
+either deployment, so nothing can migrate a live database on a push.
+
+Look first. This reads the deployed database and says what is pending; it changes
+nothing, and it resolves the connection itself rather than asking you to paste a
+credential into a shell:
 
 ```bash
-npm run db:deploy
+npm run db:check -- https://ccn-registry.vercel.app
 ```
+
+Then apply it:
+
+```bash
+npm run db:deploy:remote -- https://ccn-registry.vercel.app
+```
+
+(`npm run db:deploy` is the same runner with no connection resolution: it migrates
+whatever `DATABASE_URL` is exported in that shell, and with none it quietly migrates an
+embedded database no deployment uses.)
 
 If that fails on `CREATE TRIGGER`, the migration is going through the transaction pooler.
 Set `DIRECT_URL` to the session pooler or direct connection on **port 5432**, not 6543.
@@ -150,6 +164,12 @@ npm run operator:link
 
 Set `CONSOLE_URL` to stop typing the origin each time. `README.md`, "Getting in before
 mail is wired", has the detail.
+
+**Every deploy that ships a migration needs this run again.** Nothing applies them
+automatically, and the failure it causes is silent: CI runs against its own fully
+migrated database, so a build expecting a table that does not exist compiles, deploys,
+and fails on the first request that touches it. Both `/api/health` endpoints report the
+drift and answer 503 while it exists.
 
 ## 6. Check it
 
