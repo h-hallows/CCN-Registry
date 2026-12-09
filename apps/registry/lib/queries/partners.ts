@@ -12,7 +12,7 @@
  * answer whether the binding constraint is demand or capacity.
  */
 import { consoleDb } from '@/lib/consoleDb';
-import { audit, auditRead, type AuditContext } from '@/lib/audit';
+import { audit, auditRead, type AuditContext, auditReads } from '@/lib/audit';
 
 export class PartnerError extends Error {}
 
@@ -198,10 +198,8 @@ export async function attributionDisagreements(
   );
 
   // Named households, so audited per household — the same rule the § 8 screens follow.
-  for (const householdId of new Set(rows.map((r) => r.household_id))) {
-    await auditRead(ctx, 'household', householdId,
-      { read: 'the partner attribution reconciliation' });
-  }
+  await auditReads(ctx, 'household', rows.map((r) => String(r.household_id)),
+    { read: 'the partner attribution reconciliation' });
 
   return rows.map((r) => ({
     inquiryId: r.inquiry_id,

@@ -28,17 +28,69 @@ const ALERT_STATUSES: CredStatus[] = ['expired', 'critical', 'soon', 'upcoming']
  */
 export const getToday = cache(async (ctx: AuditContext, today = new Date()): Promise<Today> => {
   const { query } = await consoleDb();
-  const standing = await listProvidersWithStanding(ctx, today);
-  const eligibleById = new Map(standing.map((s) => [s.provider.id, s] as const));
 
-  // --- 1. blocking: an active case whose referred provider is no longer eligible -----
-  const liveCases = await query(
-    `SELECT c.id, c.status, c.care, c.urgency, c.created_at, c.ends_on,
-            c.primary_provider_id, c.alternate_provider_ids,
-            h.display_name, h.physician_name
-       FROM cases c JOIN households h ON h.id = c.household_id
-      WHERE c.deleted_at IS NULL AND c.status <> 'ended'`,
-  );
+  /*
+   * FOUR INDEPENDENT READS, IN ONE WAVE, and this function is why it matters more here
+   * than anywhere else in the console.
+   *
+   * `app/(app)/layout.tsx` awaits `getToday(ctx)` to render one integer in the nav
+   * badge, and that layout wraps all sixteen screens. Every `consoleDb().query` is a
+   * `withRole` transaction — connect, BEGIN, SET LOCAL ROLE, two set_configs, the
+   * statement, COMMIT — so six round trips each. Awaited in sequence, with
+   * `listProvidersWithStanding` itself making three, this was around forty-eight round
+   * trips in front of every page in the console, before the page's own `Promise.all` had
+   * issued anything.
+   *
+   * Nothing here reads anything the others produce. `eligibleById` is built from
+   * `standing` below, and the three SQL reads do not touch it — the joining is all done
+   * in JavaScript further down. So the ordering was incidental rather than meaningful,
+   * which is the only case where this rewrite is safe.
+   *
+   * The audit write stays where it was, after the reads, for the reason the comment on
+   * `rosterRows` gives: one read of this screen, recorded once.
+   */
+  const [standing, liveCases, needsResponseRows, writtenRows] = await Promise.all([
+    listProvidersWithStanding(ctx, today),
+
+    // --- 1. blocking: an active case whose referred provider is no longer eligible ---
+    query(
+      `SELECT c.id, c.status, c.care, c.urgency, c.created_at, c.ends_on,
+              c.primary_provider_id, c.alternate_provider_ids,
+              h.display_name, h.physician_name
+         FROM cases c JOIN households h ON h.id = c.household_id
+        WHERE c.deleted_at IS NULL AND c.status <> 'ended'`,
+    ),
+
+    // --- 2. needs response: an open enquiry with no logged call ----------------------
+    query(
+      `SELECT c.id, c.urgency, c.care, c.created_at, h.display_name
+         FROM cases c JOIN households h ON h.id = c.household_id
+        WHERE c.deleted_at IS NULL
+          AND c.status IN ('inquiry','matching')
+          AND NOT EXISTS (
+            SELECT 1 FROM timeline_entries t WHERE t.case_id = c.id AND t.type = 'call'
+          )`,
+    ),
+
+    // --- 6. written disclosures due --------------------------------------------------
+    query(
+      `SELECT d.id, d.case_id, d.disclosed_to, d.written_due_on, h.display_name
+         FROM disclosures d
+         JOIN cases c ON c.id = d.case_id
+         JOIN households h ON h.id = c.household_id
+        -- c.deleted_at IS NULL was missing here and present in the two sibling reads on
+        -- this same screen. Without it the bucket counts work on a case no other screen
+        -- will show — getCase filters, so the row's own link reaches notFound() — and
+        -- there is no action that can clear it.
+        WHERE d.written_sent_on IS NULL
+          AND c.deleted_at IS NULL
+        -- Ordered to the day and then to the row. Two disclosures due the same day is
+        -- ordinary, and this list is presented as the order to work in.
+        ORDER BY d.written_due_on, d.id`,
+    ),
+  ]);
+
+  const eligibleById = new Map(standing.map((s) => [s.provider.id, s] as const));
 
   const blocking: TodayInput['blocking'] = [];
   const thinBench: TodayInput['thinBench'] = [];
@@ -87,16 +139,7 @@ export const getToday = cache(async (ctx: AuditContext, today = new Date()): Pro
     }
   }
 
-  // --- 2. needs response: an open enquiry with no logged call ------------------------
-  const needsResponseRows = await query(
-    `SELECT c.id, c.urgency, c.care, c.created_at, h.display_name
-       FROM cases c JOIN households h ON h.id = c.household_id
-      WHERE c.deleted_at IS NULL
-        AND c.status IN ('inquiry','matching')
-        AND NOT EXISTS (
-          SELECT 1 FROM timeline_entries t WHERE t.case_id = c.id AND t.type = 'call'
-        )`,
-  );
+  // --- 2. needs response, read in the wave above ---------------------------------
   const needsResponse: TodayInput['needsResponse'] = needsResponseRows.map((r) => ({
     caseId: String(r.id),
     householdName: String(r.display_name),
@@ -133,22 +176,7 @@ export const getToday = cache(async (ctx: AuditContext, today = new Date()): Pro
   }
   credentialAlerts.sort((a, b) => SEVERITY[a.status] - SEVERITY[b.status]);
 
-  // --- 6. written disclosures due ----------------------------------------------------
-  const writtenRows = await query(
-    `SELECT d.id, d.case_id, d.disclosed_to, d.written_due_on, h.display_name
-       FROM disclosures d
-       JOIN cases c ON c.id = d.case_id
-       JOIN households h ON h.id = c.household_id
-      -- c.deleted_at IS NULL was missing here and present in the two sibling reads on
-      -- this same screen. Without it the bucket counts work on a case no other screen
-      -- will show — getCase filters, so the row's own link reaches notFound() — and
-      -- there is no action that can clear it.
-      WHERE d.written_sent_on IS NULL
-        AND c.deleted_at IS NULL
-      -- Ordered to the day and then to the row. Two disclosures due the same day is
-      -- ordinary, and this list is presented as the order to work in.
-      ORDER BY d.written_due_on, d.id`,
-  );
+  // --- 6. written disclosures due, read in the wave above --------------------------
   const writtenDue: TodayInput['writtenDue'] = writtenRows.map((r) => ({
     disclosureId: String(r.id),
     caseId: String(r.case_id),

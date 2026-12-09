@@ -34,7 +34,7 @@
  * the same as opening the case would be. An instrumentation screen is not a side door.
  */
 import { consoleDb } from '@/lib/consoleDb';
-import { auditRead, type AuditContext } from '@/lib/audit';
+import { auditRead, type AuditContext, auditReads } from '@/lib/audit';
 import type { ServiceFailureKind } from '@/lib/metrics';
 /*
  * The partner figure this screen reports is NOT defined here. /partners owns referral
@@ -528,9 +528,9 @@ export async function leakage(ctx: AuditContext, months = 8): Promise<LeakageRow
    * Named, so audited per household — not as one anonymous screen read. Knowing that a
    * particular family's hours are falling is knowing something about that family.
    */
-  for (const householdId of new Set(rows.map((r) => r.household_id))) {
-    await auditRead(ctx, 'household', householdId, { read: 'the § 8 leakage series' });
-  }
+  // One statement, the same row per household. `auditReads` says why.
+  await auditReads(ctx, 'household', rows.map((r) => String(r.household_id)),
+    { read: 'the § 8 leakage series' });
 
   const byCase = new Map<string, LeakageRow>();
   for (const row of rows) {
@@ -595,9 +595,8 @@ export async function failures(ctx: AuditContext, limit = 50): Promise<FailureRo
       LIMIT ${limit}`,
   );
 
-  for (const householdId of new Set(rows.map((r) => r.household_id))) {
-    await auditRead(ctx, 'household', householdId, { read: 'service failures' });
-  }
+  await auditReads(ctx, 'household', rows.map((r) => String(r.household_id)),
+    { read: 'service failures' });
 
   return rows.map((r) => ({
     id: r.id,

@@ -359,23 +359,49 @@ export async function integrity(ctx: AuditContext): Promise<Integrity> {
     .sort((a, b) => b.rows - a.rows);
 
   /*
-   * One statement per entity that has an id and a table, asking how many of its rows
-   * name something that is not in that table. Dozens of small counts rather than one
-   * clever query, because a clever query here that is subtly wrong reports a clean log.
+   * One count per entity that has an id and a table, asking how many of its rows name
+   * something that is not in that table. Still dozens of small counts rather than one
+   * clever query, because a clever query here that is subtly wrong reports a clean log —
+   * and that reasoning is why the branches below are the original count, verbatim, each
+   * with its own table name, rather than a join somebody has to reason about.
+   *
+   * WHAT CHANGED IS THE NUMBER OF TRIPS, NOT THE NUMBER OF COUNTS. Each
+   * `consoleDb().query` is a `withRole` transaction — six round trips — and
+   * `AUDIT_ENTITIES` has 28 entries carrying a table, so a console that has touched most
+   * of them made up to 168 sequential round trips here, inside the panel that gates
+   * `/audit`. On the one table that grows every time anybody READS anything.
+   *
+   * CHUNKED AT EIGHT, deliberately. A single UNION of 28 counts shares one
+   * `statement_timeout`, so on a large `audit_log` it could turn 28 counts that each
+   * finish into one statement that does not. Four statements of eight beats both 168
+   * trips and an all-or-nothing timeout.
+   *
+   * The table name is still interpolated only from an `AUDIT_ENTITIES` key — never from
+   * a request — and the entity itself stays a bound parameter.
    */
+  const checkable = byEntity
+    .map((r) => ({ stored: String(r.entity), entity: canonicalAuditEntity(r.entity) }))
+    .filter((x): x is { stored: string; entity: AuditEntity } => x.entity !== null);
+
   const mislabelled: { entity: string; rows: number }[] = [];
-  for (const row of byEntity) {
-    const entity = canonicalAuditEntity(row.entity);
-    if (!entity) continue;
-    const table = AUDIT_ENTITIES[entity].table;
-    const [count] = await query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM audit_log a
-        WHERE a.entity = $1 AND a.entity_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = a.entity_id)`,
-      [row.entity],
+  const COUNTS_PER_STATEMENT = 8;
+  for (let i = 0; i < checkable.length; i += COUNTS_PER_STATEMENT) {
+    const batch = checkable.slice(i, i + COUNTS_PER_STATEMENT);
+    const branches = batch.map((x, j) => (
+      `SELECT $${j + 1}::text AS entity, count(*)::text AS n
+         FROM audit_log a
+        WHERE a.entity = $${j + 1} AND a.entity_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM ${AUDIT_ENTITIES[x.entity].table} t WHERE t.id = a.entity_id)`
+    ));
+    const counted = await query<{ entity: string; n: string }>(
+      branches.join('\n UNION ALL\n'),
+      batch.map((x) => x.stored),
     );
-    const n = Number(count!.n);
-    if (n > 0) mislabelled.push({ entity: row.entity, rows: n });
+    for (const r of counted) {
+      const n = Number(r.n);
+      if (n > 0) mislabelled.push({ entity: String(r.entity), rows: n });
+    }
   }
   mislabelled.sort((a, b) => b.rows - a.rows);
 

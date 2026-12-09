@@ -152,15 +152,35 @@ interface RosterRows {
  */
 const rosterRows = cache(async (ctx: AuditContext): Promise<RosterRows> => {
   const { query } = await consoleDb();
-  const providers = await query(
-    `SELECT ${PROVIDER_COLUMNS} FROM providers p
-      WHERE p.deleted_at IS NULL
-      ORDER BY p.full_name, p.id`,
-  );
-  const creds = await query(
-    `SELECT ${CREDENTIAL_COLUMNS} FROM credentials WHERE deleted_at IS NULL`,
-  );
-  const history = await query(`${HISTORY_SELECT} GROUP BY r.provider_id`);
+  /*
+   * THREE INDEPENDENT READS, IN PARALLEL, and the arithmetic is the reason.
+   *
+   * `consoleDb().query` is `withRole`, which is a transaction: connect, BEGIN, SET LOCAL
+   * ROLE, two set_configs, the statement, COMMIT. SIX round trips per logical query. So
+   * these three awaited in sequence were 18 round trips, and this function is reached
+   * from `getToday`, which the signed-in layout awaits to render one integer in the nav
+   * badge — on all sixteen console screens.
+   *
+   * None of the three reads anything the others produce; the shaping below is what joins
+   * them, in JavaScript. `Promise.all` is therefore safe in the sense that matters here:
+   * no shared transaction (each is its own), and no guard whose failure should prevent
+   * another from running.
+   *
+   * THREE AND NOT MORE, deliberately. `client.ts`'s pool comment records that a ceiling
+   * of 8 once produced a page that hung forever; it is 16 now with a 10-second
+   * connection timeout, so saturation fails loudly rather than silently. `/measure`
+   * already fans out eight panels on top of this layout's reads, so the peak a single
+   * page view wants is the thing being managed, not the round-trip count alone.
+   */
+  const [providers, creds, history] = await Promise.all([
+    query(
+      `SELECT ${PROVIDER_COLUMNS} FROM providers p
+        WHERE p.deleted_at IS NULL
+        ORDER BY p.full_name, p.id`,
+    ),
+    query(`SELECT ${CREDENTIAL_COLUMNS} FROM credentials WHERE deleted_at IS NULL`),
+    query(`${HISTORY_SELECT} GROUP BY r.provider_id`),
+  ]);
 
   const credsByProvider = new Map<string, Record<string, unknown>[]>();
   for (const c of creds) {

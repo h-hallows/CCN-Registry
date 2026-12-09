@@ -107,6 +107,72 @@ export async function auditRead(
   }
 }
 
+/**
+ * The rows `auditRead` writes, for many subjects, in one statement.
+ *
+ * NEVER FEWER ROWS — ONLY FEWER TRIPS, and that is the whole contract. Three screens
+ * record a read per household because the § 3.8 posture is "who looked at this
+ * household", and a single screen-level row would not answer it. Those loops are correct
+ * and this does not thin them out.
+ *
+ * What it changes is the cost. `audit` is one `consoleDb().query`, which is a `withRole`
+ * transaction — connect, BEGIN, SET LOCAL ROLE, two set_configs, the INSERT, COMMIT. Six
+ * round trips per row. `leakage()` on /measure covers eight months of recorded hours, so
+ * forty households was around two hundred and forty round trips, serialised, inside a
+ * panel that is itself one of eight the page waits for.
+ *
+ * ONE DIFFERENCE, STATED RATHER THAN HIDDEN. Each row used to be its own transaction, so
+ * a failure on the twentieth left nineteen committed. Batched, forty rows share one
+ * transaction and a failure loses all forty. The read is unaffected either way —
+ * `auditRead`'s rule is that a broken audit sink must not take the operator's tool down
+ * mid-shift, and this keeps it — and the alternative is worse: a screen that records
+ * nineteen of forty households has an audit trail that is wrong in a way nobody can
+ * detect, where one that records none is a logged failure somebody can act on.
+ *
+ * Chunked at 25, so a very wide screen is two statements rather than one enormous array
+ * sharing a single `statement_timeout`.
+ *
+ * `at` collapses from forty near-identical timestamps to one, which is the more accurate
+ * description of a single screen read.
+ */
+export async function auditReads(
+  ctx: AuditContext,
+  entity: AuditEntity,
+  entityIds: readonly (string | null | undefined)[],
+  /** What was read, where the subject alone does not say it. */
+  diff?: unknown,
+): Promise<void> {
+  const ids = [...new Set(entityIds.filter((id): id is string => Boolean(id)))];
+  if (ids.length === 0) return;
+
+  // The same validation `audit` applies per row, applied once: a view cannot carry an id,
+  // and an unknown entity is a programming error rather than a logging failure.
+  assertIdBelongs({ ...ctx, action: 'read', entity, entityId: ids[0]! });
+
+  const CHUNK = 25;
+  try {
+    const { query } = await consoleDb();
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = ids.slice(i, i + CHUNK);
+      await query(
+        `INSERT INTO audit_log (actor, action, entity, entity_id, diff, ip, user_agent)
+         SELECT $1, 'read', $2, t.id, $3::jsonb, $4, $5
+           FROM unnest($6::uuid[]) AS t(id)`,
+        [
+          ctx.actor,
+          entity,
+          diff === undefined ? null : JSON.stringify(diff),
+          ctx.ip ?? null,
+          ctx.userAgent ?? null,
+          batch,
+        ],
+      );
+    }
+  } catch (err) {
+    console.error('[audit] failed to record reads', { entity, n: ids.length }, err);
+  }
+}
+
 /** Shallow field-level diff, so the log says what changed rather than only that it did. */
 export function diffOf(
   before: Record<string, unknown>,
