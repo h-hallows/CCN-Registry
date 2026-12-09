@@ -28,6 +28,19 @@ import type { SchemaState } from '@/lib/schemaState';
 const ROOT = join(import.meta.dirname, '..');
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8');
 
+/**
+ * The same file with its comments gone.
+ *
+ * Every assertion here that asks "is this call in the blocking part" has to read code
+ * and not prose, because the comment explaining why a call MOVED names that call — and a
+ * rule that cannot tell its own explanation from a violation gets satisfied by deleting
+ * the explanation.
+ */
+const code = (rel: string) => read(rel)
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
+
 describe('the front door does not need the thing it reports on', () => {
   const page = read('app/page.tsx');
 
@@ -66,12 +79,52 @@ describe('the error boundary offers a second move', () => {
 describe('every console screen says when the deployment is broken', () => {
   const layout = read('app/(app)/layout.tsx');
 
-  it('reads the deployment state in the batch that was already running', () => {
-    // Added to the existing Promise.all rather than awaited after it, so the banner
-    // costs no extra round trip on every screen in the console.
-    const batch = layout.slice(layout.indexOf('await Promise.all(['),
-      layout.indexOf('const mailProblem'));
-    expect(batch, 'schemaState() is not in the batched read').toContain('schemaState()');
+  it('sends the shell before either of them, behind its own boundary', () => {
+    /*
+     * THIS ASSERTION USED TO SAY SOMETHING ELSE AND WOULD STILL HAVE PASSED, which is
+     * why it is written out again rather than adjusted. It read "reads the deployment
+     * state in the batch that was already running" and checked that `schemaState()`
+     * appeared between the layout's first `Promise.all([` and its `const mailProblem`.
+     * Both strings still exist — in two different streamed components — so the slice was
+     * non-empty and the test was green while describing a shape the file no longer had.
+     *
+     * What is true now: the layout awaits the guard and nothing else, and both the nav
+     * counts and the readiness banner are behind `Suspense`. `getToday` is the roster,
+     * every live credential and three case queries, and a layout that has not resolved
+     * cannot flush — so time-to-first-byte on all sixteen screens was the whole Today
+     * computation, for one integer in a badge.
+     */
+    expect(layout, 'the layout renders no Suspense boundary').toContain('<Suspense');
+    expect(layout, 'the nav counts are not streamed').toContain('<NavWithCounts />');
+    expect(layout, 'the readiness banner is not streamed')
+      .toContain('<DeploymentBanner />');
+
+    // And the expensive reads are inside those components rather than in the layout's
+    // own body — asserted by position, because that is the thing that decides the flush.
+    const bare = code('app/(app)/layout.tsx');
+    const body = bare.slice(
+      bare.indexOf('export default async function AppLayout'),
+      bare.indexOf('async function NavWithCounts'));
+    expect(body.length, 'the layout body was not found').toBeGreaterThan(200);
+    expect(body, 'getToday is back in the blocking part of the layout')
+      .not.toContain('getToday(');
+    expect(body, 'schemaState is back in the blocking part of the layout')
+      .not.toContain('schemaState()');
+  });
+
+  it('keeps the guard blocking, because it redirects', () => {
+    /*
+     * The one part of this that must not stream. `requireOperator()` redirects, so a
+     * shell sent before it resolves is a shell sent to somebody who may not see it.
+     */
+    const bare = code('app/(app)/layout.tsx');
+    const body = bare.slice(
+      bare.indexOf('export default async function AppLayout'),
+      bare.indexOf('async function NavWithCounts'));
+    expect(body, 'requireOperator is no longer awaited in the layout body')
+      .toMatch(/await requireOperator\(\)/);
+    expect(body.indexOf('await requireOperator()'), 'the guard is not the first await')
+      .toBeLessThan(body.indexOf('return ('));
   });
 
   it('shows the pending-migration count somewhere an operator looks', () => {

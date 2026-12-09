@@ -74,8 +74,9 @@ interface Health {
 }
 
 export async function GET(): Promise<Response> {
-  const state = await schemaState();
-  const permitted = await operatorCount();
+  // Together, the way `app/page.tsx` already does the identical pair. They were
+  // sequential here and parallel there, which is a disagreement rather than a decision.
+  const [state, permitted] = await Promise.all([schemaState(), operatorCount()]);
   const mailProblem = mailConfigured() ? null : mailMisconfiguration();
 
   const signIn = {
