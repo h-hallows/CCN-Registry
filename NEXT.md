@@ -811,7 +811,7 @@ RLS, the partner projections leak nothing, the four-audience matrix is real, and
 auth code is better than most. What they found instead was a recurring shape: a rule
 this codebase states in a comment, enforced by a test that could only see one instance
 of it. 0034 predicted that a table-wide grant on `cases` would re-open the door codes and
-said `tests/rls.test.ts` would catch it; the assertion read one grantee and the migration
+said `CCN-core/tests/rls.test.ts` would catch it; the assertion read one grantee and the migration
 that did it granted to another role. 0040 wrote "a trigger is a second opinion: without
 the GRANT the statement is refused before any trigger is consulted" one line below the
 grant that broke it, and the test beside it required the surplus privilege.
@@ -861,10 +861,10 @@ instead of three approximations of it. `SECURITY DEFINER` is load-bearing there:
 `partner_availability()` is the pattern to copy.
 
 **Assertions about the running schema are made by reading migration files.**
-`tests/events.test.ts` checks the `site_event_name` vocabulary, "declares no column for
+`CCN-core/tests/events.test.ts` checks the `site_event_name` vocabulary, "declares no column for
 an address, an agent or a referrer" and "refuses the public role any read" by
 `expect(sql).toMatch(...)` over 0057's text. `ALTER TABLE site_events ADD COLUMN
-user_agent text` in a later migration leaves all three green. `tests/continuity.test.ts`
+user_agent text` in a later migration leaves all three green. `CCN-core/tests/continuity.test.ts`
 states the rule: "read out of the catalogue rather than out of the migration file,
 because the file is what was written and the catalogue is what is running."
 
@@ -895,13 +895,13 @@ is "the one bug class that turns a scoped leak into an unscoped one". The role c
 left out of that pass, and `is_operator()` is built on it — `FOR ALL USING
 (is_operator())` on all 43 tables. Nothing request-reachable spoofs it today because every
 call site builds claims from the session's own rows. Related and worth doing with it:
-`src/db/client.ts` puts `request.jwt.claims={"ccn_role":"operator"}` into the pool's libpq
+`CCN-core/src/db/client.ts` puts `request.jwt.claims={"ccn_role":"operator"}` into the pool's libpq
 startup options. Supavisor drops it (measured 6 Dec 2026), so it is inert on this
 deployment and makes "operator" the connection default on any direct Postgres — local
 dev, `DIRECT_URL`, a self-hosted instance.
 
-**The drizzle mirror has drifted** and `tests/schemaParity.test.ts` compares table and
-column names only. `src/schema/portal.ts` declares `consents.kind IN ('photo',
+**The drizzle mirror has drifted** and `CCN-core/tests/schemaParity.test.ts` compares table and
+column names only. `CCN-core/src/schema/portal.ts` declares `consents.kind IN ('photo',
 'testimonial', 'case_study')` — three values; 0052 permits nine. Harmless today because
 no `drizzle-kit` generates DDL from it, and it is a stale copy of a statutory vocabulary
 sitting where a reader will trust it.
@@ -910,7 +910,7 @@ sitting where a reader will trust it.
 as `$3::date` and read back as `delivered_at::date`. Both sides are the session TimeZone,
 which is UTC today because nothing sets one — so it round-trips correctly by coincidence.
 The moment any connection sets `America/Los_Angeles` the two disagree and the § 1812.527
-"before the interview" date moves by a day. `src/testing/sqlClock.ts` exists for this bug
+"before the interview" date moves by a day. `CCN-core/src/testing/sqlClock.ts` exists for this bug
 class and its rules match only `now()`-derived spellings, so a cast on a column slips
 past. There are no columns typed `timestamp` rather than `timestamptz`; this is the one
 pointing the other way.
