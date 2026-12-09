@@ -263,13 +263,28 @@ export async function publishBench(
     }
     if (!bench) throw new BenchError('Could not publish the bench.');
 
-    for (const [position, providerId] of providerIds.entries()) {
-      await tx.query(
-        `INSERT INTO published_shortlist_items (shortlist_id, provider_id, position)
-         VALUES ($1, $2, $3)`,
-        [bench.id, providerId, position],
-      );
-    }
+    /*
+     * ONE STATEMENT, and the reason is lock-holding time rather than round trips.
+     *
+     * This ran one insert per provider inside the publish transaction — which also holds
+     * the `cases` row, the `published_shortlists` UPDATE and the screen. `client.ts`'s
+     * pool comment is explicit that a held connection is the saturation failure mode
+     * here, and `published_shortlists_one_live_per_case` serialises this write, so the
+     * critical section is the thing worth shortening. Five providers was five extra
+     * round trips of it.
+     *
+     * `WITH ORDINALITY` reproduces `providerIds.entries()` exactly — same order,
+     * duplicates included — and `position` stays 0-based. `trg_bench_eligible` is a
+     * row-level trigger and fires once per row either way, so I12 is still checked per
+     * provider; what changes is that a refusal names the statement rather than the
+     * iteration, and the same handler catches it and the transaction rolls back whole.
+     */
+    await tx.query(
+      `INSERT INTO published_shortlist_items (shortlist_id, provider_id, position)
+       SELECT $1, p.id, p.ord - 1
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS p(id, ord)`,
+      [bench.id, providerIds],
+    );
 
     const names = providerIds.map((id) => eligible.get(id)?.fullName ?? id);
     await insertTimeline(tx, {

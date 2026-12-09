@@ -4,7 +4,7 @@
  */
 import { cache } from 'react';
 import { consoleDb } from '@/lib/consoleDb';
-import { audit, auditRead, diffOf, type AuditContext } from '@/lib/audit';
+import { audit, auditRead, auditReads, diffOf, type AuditContext } from '@/lib/audit';
 import {
   credStatus, eligibility, LABEL, needsReverification, requiredFor,
   type CredentialLike, type CredStatus, type Eligibility,
@@ -270,31 +270,88 @@ export async function listProvidersWithStanding(
  * names a primary and up to four alternates, so it did that five times in one render —
  * fifteen statements and five full scans of `credentials` to describe five rows.
  */
+export async function getProvidersWithStanding(
+  ctx: AuditContext,
+  providerIds: readonly string[],
+  today = new Date(),
+): Promise<Map<string, ProviderWithStanding>> {
+  const out = new Map<string, ProviderWithStanding>();
+  const ids = [...new Set(providerIds.filter(Boolean))];
+  if (ids.length === 0) return out;
+
+  const { query } = await consoleDb();
+
+  /*
+   * THREE STATEMENTS FOR ANY NUMBER OF PROVIDERS, in one wave.
+   *
+   * `/cases/[caseId]` names a primary and up to four alternates and called the
+   * single-provider read once for each. That read is three statements plus an audit
+   * write, and each one is a `withRole` transaction — six round trips. So five providers
+   * was twenty transactions, about a hundred and twenty round trips, and twenty pooled
+   * connections for five rows, against a ceiling of sixteen. It is the one place in the
+   * console most likely to hit `connectionTimeoutMillis`, on its densest screen.
+   *
+   * The call site already wrapped the alternates in `Promise.all`, which was right and
+   * is what made the connection count the problem rather than the latency.
+   *
+   * Same shape as `rosterRows`: read the three sets, join them in JavaScript, and shape
+   * each row through `shapeStanding` so "eligible" cannot drift between this and the
+   * roster.
+   */
+  const [rows, creds, history] = await Promise.all([
+    query(
+      `SELECT ${PROVIDER_COLUMNS} FROM providers p
+        WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`,
+      [ids],
+    ),
+    query(
+      `SELECT ${CREDENTIAL_COLUMNS} FROM credentials
+        WHERE provider_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+      [ids],
+    ),
+    query(
+      `${HISTORY_SELECT} WHERE r.provider_id = ANY($1::uuid[]) GROUP BY r.provider_id`,
+      [ids],
+    ),
+  ]);
+
+  const credsBy = new Map<string, Record<string, unknown>[]>();
+  for (const c of creds) {
+    const key = String(c.provider_id);
+    const list = credsBy.get(key) ?? [];
+    list.push(c);
+    credsBy.set(key, list);
+  }
+  const historyBy = new Map(history.map((h) => [String(h.provider_id), h] as const));
+
+  /*
+   * ONE AUDIT ROW PER PROVIDER, which is the part that must not be traded away. Each
+   * provider used to get its own `auditRead(ctx, 'provider', id)`; a batched read that
+   * wrote one row for the screen would have lost the per-subject trail. `auditReads`
+   * writes the same rows in one statement — and only for the ids that RESOLVED, so a
+   * dangling `alternateProviderIds` entry is still not recorded as a read of something
+   * that is not there.
+   */
+  const resolved = rows.map((raw) => String(raw.id));
+  await auditReads(ctx, 'provider', resolved);
+
+  for (const raw of rows) {
+    const id = String(raw.id);
+    out.set(id, shapeStanding(
+      raw, credsBy.get(id) ?? [], historyBy.get(id), today,
+    ));
+  }
+  return out;
+}
+
+/** One provider by id. Delegates, so the shaping and the audit exist once. */
 export async function getProviderWithStanding(
   ctx: AuditContext,
   providerId: string,
   today = new Date(),
 ): Promise<ProviderWithStanding | null> {
-  const { query } = await consoleDb();
-  const [raw] = await query(
-    `SELECT ${PROVIDER_COLUMNS} FROM providers p
-      WHERE p.id = $1 AND p.deleted_at IS NULL`,
-    [providerId],
-  );
-  if (!raw) return null;
-
-  const creds = await query(
-    `SELECT ${CREDENTIAL_COLUMNS} FROM credentials
-      WHERE provider_id = $1 AND deleted_at IS NULL`,
-    [providerId],
-  );
-  const [historyRow] = await query(
-    `${HISTORY_SELECT} WHERE r.provider_id = $1 GROUP BY r.provider_id`,
-    [providerId],
-  );
-
-  await auditRead(ctx, 'provider', providerId);
-  return shapeStanding(raw, creds, historyRow, today);
+  return (await getProvidersWithStanding(ctx, [providerId], today)).get(providerId)
+    ?? null;
 }
 
 export async function upsertCredential(

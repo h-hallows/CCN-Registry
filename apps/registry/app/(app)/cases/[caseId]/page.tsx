@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import type { EndReasonValue } from '@h-hallows/core/schema';
 import { requireOperator } from '@/lib/operator';
 import { getCase } from '@/lib/queries/cases';
-import { getProviderWithStanding } from '@/lib/queries/providers';
+import { getProvidersWithStanding } from '@/lib/queries/providers';
 import { benchesFor, feedbackForCase } from '@/lib/queries/bench';
 import { portalUsersFor } from '@/lib/domain/portalAccess';
 import { documentsForCase } from '@/lib/queries/documents';
@@ -96,7 +96,7 @@ export default async function CasePage({
    * of six serial round trips came back. Nothing below depends on anything else below.
    */
   const [
-    benches, feedback, portalUsers, consents, docs, measure, primary, alternates, feeMax,
+    benches, feedback, portalUsers, consents, docs, measure, standing, feeMax,
     review,
   ] = await Promise.all([
     benchesFor(ctx, caseId),
@@ -105,12 +105,22 @@ export default async function CasePage({
     consentsFor(ctx, h.id),
     documentsForCase(ctx, caseId, h.id),
     measureForCase(ctx, caseId),
-    kase.primaryProviderId
-      ? getProviderWithStanding(ctx, kase.primaryProviderId, now)
-      : Promise.resolve(null),
-    Promise.all(
-      kase.alternateProviderIds.map((id) => getProviderWithStanding(ctx, id, now)),
-    ),
+    /*
+     * ONE READ FOR THE PRIMARY AND EVERY ALTERNATE. This was one call per provider —
+     * each three statements plus an audit write, each its own `withRole` transaction of
+     * six round trips. A case with four alternates issued twenty transactions and wanted
+     * twenty pooled connections for five rows, against a ceiling of sixteen. The
+     * `Promise.all` over the alternates was right and is exactly what turned the latency
+     * into a connection problem instead.
+     *
+     * `getProvidersWithStanding` still writes one audit row per provider that resolved,
+     * and still returns nothing for an id that does not, so a dangling alternate renders
+     * as it did.
+     */
+    getProvidersWithStanding(ctx, [
+      ...(kase.primaryProviderId ? [kase.primaryProviderId] : []),
+      ...kase.alternateProviderIds,
+    ], now),
     postedFeeMaximum(),
     // T58. Reads the case's first referral, the household contact and what has already
     // been asked; the verdict it returns is the same pre-check the trigger enforces.
@@ -118,6 +128,16 @@ export default async function CasePage({
   ]);
   const liveBench = benches.find((b) => !b.withdrawnAt) ?? null;
   const pastBenches = benches.filter((b) => b.withdrawnAt);
+  /*
+   * The two shapes the rest of this page reads, from the one map. `alternates` keeps its
+   * nullable entries in the order `alternateProviderIds` names them, because a dangling
+   * id must still render as a dash in the position the household was told about.
+   */
+  const primary = kase.primaryProviderId
+    ? standing.get(kase.primaryProviderId) ?? null
+    : null;
+  const alternates = kase.alternateProviderIds.map((id) => standing.get(id) ?? null);
+
   const eligibleAlternates = alternates.filter((a) => a?.eligibility.eligible).length;
 
   const dmLocal = h.dmTimezone

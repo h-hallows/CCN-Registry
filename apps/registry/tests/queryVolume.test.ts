@@ -98,18 +98,27 @@ describe('reading one provider', () => {
     for (const s of sql) {
       /*
        * Named by table, not by matching the statement text, so a rewritten query is
-       * still covered. Either the statement is scoped to one provider or it is not a
-       * statement about providers at all — the audit insert is the third kind.
+       * still covered. Either the statement is scoped to the providers asked for or it
+       * is not a statement about providers at all — the audit insert is the third kind.
+       *
+       * TWO SPELLINGS OF SCOPED, and the second was added when the single-provider read
+       * became a thin wrapper over `getProvidersWithStanding`. `= ANY($1::uuid[])` is
+       * scoped to an explicit id list, which is the same guarantee as `= $1` and is what
+       * lets one statement answer for a primary and four alternates. What this rule
+       * forbids is a read with NO id predicate at all — loading the roster and calling
+       * `.find()`, which is the defect it was written for.
        */
+      const scopedToIds = /\bp?\.?id = \$1\b|\bp?\.?id = ANY\(\$1/;
       if (/\bFROM providers\b/i.test(s)) {
-        expect(s, `unscoped read of providers:\n${s}`).toMatch(/\bp?\.?id = \$1\b/);
+        expect(s, `unscoped read of providers:\n${s}`).toMatch(scopedToIds);
       }
       if (/\bFROM credentials\b/i.test(s)) {
-        expect(s, `unscoped read of credentials:\n${s}`).toMatch(/provider_id = \$1/);
+        expect(s, `unscoped read of credentials:\n${s}`)
+          .toMatch(/provider_id = \$1|provider_id = ANY\(\$1/);
       }
       if (/\bFROM referrals\b/i.test(s)) {
         expect(s, `unscoped read of the engagement history:\n${s}`)
-          .toMatch(/r\.provider_id = \$1/);
+          .toMatch(/r\.provider_id = \$1|r\.provider_id = ANY\(\$1/);
       }
     }
   });
@@ -172,6 +181,77 @@ describe('reading one provider', () => {
       [providerId, TEST_CTX.actor],
     );
     expect(mine!.n).toBeGreaterThan(0);
+  });
+});
+
+describe('a case screen reading its primary and its alternates', () => {
+  /**
+   * `/cases/[caseId]` names a primary and up to four alternates, and called the
+   * single-provider read once for each: three statements plus an audit write, each one a
+   * `withRole` transaction of six round trips. Five providers was twenty transactions,
+   * about a hundred and twenty round trips, and twenty pooled connections for five rows
+   * — against a ceiling of sixteen, on the densest screen in the console.
+   *
+   * The `Promise.all` over the alternates was already there and was right. It is what
+   * turned a latency problem into a connection-exhaustion one.
+   */
+  async function someProviders(n: number): Promise<string[]> {
+    const rows = await db.query<{ id: string }>(
+      `SELECT id::text AS id FROM providers WHERE deleted_at IS NULL
+        ORDER BY created_at, id LIMIT $1`, [n]);
+    expect(rows.length, `fewer than ${n} providers in the seed`).toBe(n);
+    return rows.map((r) => r.id);
+  }
+
+  it('costs the same statements for five providers as for one', async () => {
+    const { getProvidersWithStanding } = await import('@/lib/queries/providers');
+    const oneId = await someProviders(1);
+    const fiveIds = await someProviders(5);
+    const one = await costOf(() => getProvidersWithStanding(TEST_CTX, oneId));
+    const five = await costOf(() => getProvidersWithStanding(TEST_CTX, fiveIds));
+    expect(one.sql.length, 'nothing was issued, so this measures nothing')
+      .toBeGreaterThan(2);
+    expect(
+      five.sql.length,
+      'reading five providers issued more statements than reading one',
+    ).toBe(one.sql.length);
+  });
+
+  it('writes one audit row per provider, which batching must not trade away', async () => {
+    /*
+     * THE PART THAT IS NOT A PERFORMANCE QUESTION. Each provider used to get its own
+     * `auditRead(ctx, 'provider', id)`. A batched read that recorded one row for the
+     * screen would have lost the per-subject trail, and § 3.8 is "who looked at this
+     * record" — a row saying the operator looked at a screen does not answer it.
+     */
+    const { getProvidersWithStanding } = await import('@/lib/queries/providers');
+    const ids = await someProviders(5);
+    const actor = 'volume-batch@ccn.test';
+    await getProvidersWithStanding({ ...TEST_CTX, actor }, ids);
+
+    const rows = await db.query<{ entity_id: string }>(
+      `SELECT entity_id::text AS entity_id FROM audit_log
+        WHERE actor = $1 AND entity = 'provider' AND action = 'read'
+        ORDER BY entity_id`, [actor]);
+    expect(rows.map((r) => r.entity_id).sort()).toEqual([...ids].sort());
+  });
+
+  it('records nothing for an id that does not resolve', async () => {
+    /*
+     * The old path returned null before its audit write, so a dangling
+     * `alternateProviderIds` entry was never recorded as a read of something that is not
+     * there. That has to survive: an audit row naming a provider who does not exist is a
+     * trail that invents an event.
+     */
+    const { getProvidersWithStanding } = await import('@/lib/queries/providers');
+    const actor = 'volume-missing@ccn.test';
+    const ghost = '00000000-0000-4000-8000-00000000dead';
+    const found = await getProvidersWithStanding({ ...TEST_CTX, actor }, [ghost]);
+    expect(found.size, 'a provider that does not exist was shaped anyway').toBe(0);
+
+    const [n] = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM audit_log WHERE actor = $1`, [actor]);
+    expect(n!.n, 'a read was recorded against a provider that does not exist').toBe(0);
   });
 });
 
