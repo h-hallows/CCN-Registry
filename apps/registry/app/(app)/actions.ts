@@ -1403,7 +1403,7 @@ export async function rejectSubmissionAction(
  * § 8: record a day the household did not get the care they were expecting.
  *
  * This is the denominator of the capacity measure — whether the operator holds twelve
- * concurrent cases where she held six WITHOUT one of these. It is also the record of a
+ * concurrent cases where they held six WITHOUT one of these. It is also the record of a
  * bad day for a particular family, which is why it is audited against them.
  *
  * I7: recording one routes nothing. No corrective workflow, no provider standing

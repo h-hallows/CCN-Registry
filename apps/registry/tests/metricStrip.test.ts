@@ -4,7 +4,7 @@
  * THE DELETED METRIC AND WHY. "Operator hours per active case per month" is
  * self-reported time tracking, and it RISES for the first two or three months of any
  * system like this while records that used to live in somebody's head get typed in. It
- * would have read as the tool making her slower at exactly the moment she was deciding
+ * would have read as the tool making them slower at exactly the moment they were deciding
  * whether to keep using it. The work order's own author proposed it and then withdrew it,
  * which is the right instinct about every metric: ask which direction it moves when
  * things go well.

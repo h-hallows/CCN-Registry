@@ -71,7 +71,7 @@ export const SERVICE_FAILURE_LABEL: Record<ServiceFailureKind, string> = {
 export const SERVICE_FAILURE_KINDS = Object.keys(SERVICE_FAILURE_LABEL) as ServiceFailureKind[];
 
 /**
- * The denominator of the capacity measure. If she holds twelve where she held six
+ * The denominator of the capacity measure. If they hold twelve where they held six
  * without one of these, the tool worked.
  *
  * This function and recordMonthHours existed from the first commit and had NO CALLER

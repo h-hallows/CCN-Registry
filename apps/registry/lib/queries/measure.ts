@@ -73,7 +73,7 @@ export interface FunnelRow {
    *
    * This is the number that makes the rest of the column trustworthy. The steps are not
    * nested: `shortlist_generated` fires when the operator opens the match screen, which
-   * is an action she may skip, so a case can be referred with no bench on its record.
+   * is an action they may skip, so a case can be referred with no bench on its record.
    * Reporting a conversion rate over that silently would be a tidy chart of a fiction.
    */
   skippedPrevious: number;
@@ -319,7 +319,7 @@ export async function capacity(ctx: AuditContext): Promise<Capacity> {
    * backlog look like throughput.
    *
    * It includes a case that is `referred` and not yet started, and one that is `paused`.
-   * § 8 asks whether she can hold twelve where she held six, and both of those are
+   * § 8 asks whether they can hold twelve where they held six, and both of those are
    * carried: the referred case is a household waiting on a first shift and the paused one
    * is a relationship still being managed. The first version of this screen counted
    * `status = 'active'` for "now" and this definition for every past month, so the

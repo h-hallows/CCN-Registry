@@ -49,7 +49,7 @@ function Bar({ value, max, tone }: { value: number; max: number; tone?: string }
  * T47 RETIRED A METRIC ITS OWN AUTHOR PROPOSED: operator hours per active case per
  * month. Self-reported time tracking rises for the first two or three months of any
  * system like this, while records that lived in somebody's head get typed in — so it
- * would have read as the tool making her slower at exactly the moment she was deciding
+ * would have read as the tool making them slower at exactly the moment they were deciding
  * whether to keep using it.
  *
  * What replaces it goes UP when the tool is working, is computed from rows the console

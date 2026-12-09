@@ -5,8 +5,8 @@
  * keeping because it applies to every metric anybody will propose next. "Operator hours
  * per active case per month" is self-reported time tracking, and it RISES for the first
  * two or three months of any system like this, while records that used to live in
- * somebody's head get typed in. It would have read as the tool making her slower at
- * exactly the moment she was deciding whether to keep using it.
+ * somebody's head get typed in. It would have read as the tool making them slower at
+ * exactly the moment they were deciding whether to keep using it.
  *
  * (It never reached this codebase: nothing here has ever recorded operator hours.
  * `recordMonthHours` is a different figure — BILLED hours per case, the § 8 leakage

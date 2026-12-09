@@ -5,7 +5,7 @@
  * the UI to filter out — if one reaches the client, the invariant is already broken.
  *
  * The excluded list is required by § 5 (the operator must be able to see why someone is
- * not there, which is how she comes to trust the filter), so it is returned alongside —
+ * not there, which is how they come to trust the filter), so it is returned alongside —
  * but an excluded entry carries only an id, a name and the reason. No profile, no rate,
  * no credential detail, and never a Live Scan result (COUNSEL.md question 5).
  */
