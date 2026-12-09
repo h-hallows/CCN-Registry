@@ -1066,18 +1066,12 @@ chunk half of that finding was real and is fixed.
 
 ### Not applied, and why
 
-- **`DATABASE_POOL_MAX`.** The audit asks for this to be decided alongside the
-  parallelisation rather than after it, and it is right to. The ceiling is 16 with a
-  10-second `connectionTimeoutMillis`, so saturation fails loudly. The arithmetic moved
-  in both directions: the layout's fan-out went from one at a time to about ten, and
-  `/cases/[caseId]` went from twenty concurrent connections to about four. The densest
-  screen is roughly where it was and the one screen that could exhaust the pool on its
-  own no longer can. Raising the ceiling is a Supabase-side question — the pooler has
-  limits of its own — so it is a deliberate decision rather than a number to nudge.
-- **Combining the four nav count queries into one statement.** It would cut the layout's
-  peak from about ten to seven and save eighteen round trips, and it would put the
-  predicates for "pending" in two places. Four small functions that each own their
-  definition is worth more than the trips.
+- **`DATABASE_POOL_MAX`** — decided and measured; see the section at the end of this file.
+- **Combining the four nav count queries into one statement** was listed here as a
+  thing not done, on the grounds that it would put the definition of "pending" in two
+  places. Measuring the pool changed the balance and showed a shape that costs
+  nothing: compose the combined statement FROM each module's own predicate rather
+  than restating them. Done — see the pool section at the end.
 - **`inquiries_household_idx`.** `CCN-core: migrations/0050` creates it `IF NOT EXISTS`
   with a partial clause, and `0024` already created that name without one — so the
   statement is a no-op and the partial index does not exist. Not a performance problem,
@@ -1102,3 +1096,62 @@ chunk half of that finding was real and is fixed.
 `Suspense` per `<Section>` is the right shape once there is a reason. `recentWrites`,
 `documents` and the `/portal/provider/[id]` card each have a narrowing the new indexes
 now make worth doing. None of them is costly today.
+
+### The pool ceiling — decided, 9 December 2026
+
+**`DATABASE_POOL_MAX` stays at 16.** The question was whether to raise it, and measuring
+it answered something more useful than yes or no.
+
+`apps/registry/tests/poolDemand.test.ts` counts how many `withRole` transactions are in
+flight at once, which is what decides pool demand — a transaction holds a connection for
+its whole length. Measured:
+
+| | before | after |
+|---|---|---|
+| the signed-in layout, on all sixteen screens | 11 | **8** |
+| a primary and four alternates | 20 | **3** |
+| one page view on `/cases/[caseId]` | — | **16, against a ceiling of 16** |
+
+And that last figure is with five of that page's ten reads simulated. One page view on
+the densest screen asks for more than the pool holds.
+
+**Why that is a queue and not yet an error.** The seventeenth transaction waits for the
+first, and these finish in milliseconds. It becomes an error only when the queue outlasts
+`connectionTimeoutMillis`, which is ten seconds. For one or two operators it will not.
+The margin is nil, though, and `poolLimits` records what saturation looked like before
+that timeout existed: a page that never finished, no error, no log line, nothing in the
+audit trail.
+
+**Why raising the ceiling is the wrong lever, which is the actual finding.** The pool is
+per serverless instance, and concurrency on Vercel comes from the NUMBER of instances
+rather than the size of each one's pool. So `max` multiplies by instance count at the
+pooler — which has connection limits of its own that this deployment does not own and
+cannot see. Doubling it to buy headroom for one screen spends a shared budget to fix a
+local problem, and when that budget runs out the symptom appears on every other request
+instead of this one.
+
+So the lever is demand, and it was pulled where it was free:
+
+- **The four nav counts are one statement.** They were four separate transactions for
+  four integers, under every screen in the console. `lib/queries/queues.ts` composes
+  them — and composes them from each module's own exported predicate rather than
+  restating the four WHERE clauses, because a combined query that restated
+  `state = 'submitted'` would be a second place "pending" is decided and the two would
+  agree right up until somebody changed one. `tests/queueCounts.test.ts` asserts the
+  composed answer equals the four separate answers over a database that has moved, and
+  that the predicates are imported rather than retyped. Sabotage-verified.
+- The provider reads on `/cases/[caseId]`, from twenty concurrent connections to three.
+
+**The assertion is a ratchet, not a target.** `poolDemand.test.ts` pins the number where
+measurement put it, so the next fan-out that pushes it up fails in CI rather than at two
+in the morning. It also asserts `max` is still 16, so raising the ceiling to make the
+ratchet pass has to be an argument somebody makes rather than a number somebody nudges.
+
+**What would actually buy headroom, if it is ever needed.** The layout's remaining eight
+are six from `getToday` and one each from `queueCounts` and `schemaState`. `getToday`
+computes the whole Today screen — the roster, every live credential and three case
+queries — and the layout wants one integer from it. On `/today` that is shared, because
+it is `cache()`d on `ctx`; on the other fifteen screens it is the badge's cost alone.
+Making that badge cheap means giving `totalActions` its own cheap definition, and three
+of its seven buckets are eligibility — so it is a real piece of work and a second place
+the buckets would be defined. Worth doing when there is a third operator, not before.

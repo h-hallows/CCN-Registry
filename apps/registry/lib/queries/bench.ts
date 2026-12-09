@@ -430,15 +430,23 @@ export async function pendingRequests(ctx: AuditContext): Promise<PendingRequest
   }));
 }
 
+/**
+ * Households waiting for a call about somebody on their bench, as a scalar SELECT.
+ *
+ * One definition, two callers: this file's own count and `queueCounts`, which composes
+ * the four nav counts into one statement. The joins are the predicate — a request on a
+ * deleted or ended case is not somebody waiting — so they cannot be restated elsewhere.
+ */
+export const PENDING_REQUESTS_COUNT =
+  `SELECT count(*)::text
+     FROM shortlist_requests r
+     JOIN published_shortlists s ON s.id = r.shortlist_id
+     JOIN cases c ON c.id = s.case_id
+    WHERE r.status = 'pending' AND c.deleted_at IS NULL AND c.status <> 'ended'`;
+
 export async function countPendingRequests(): Promise<number> {
   const { query } = await consoleDb();
-  const [row] = await query<{ n: string }>(
-    `SELECT count(*)::text AS n
-       FROM shortlist_requests r
-       JOIN published_shortlists s ON s.id = r.shortlist_id
-       JOIN cases c ON c.id = s.case_id
-      WHERE r.status = 'pending' AND c.deleted_at IS NULL AND c.status <> 'ended'`,
-  );
+  const [row] = await query<{ n: string }>(`SELECT (${PENDING_REQUESTS_COUNT}) AS n`);
   return Number(row?.n ?? 0);
 }
 

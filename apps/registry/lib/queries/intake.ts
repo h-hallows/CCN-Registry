@@ -146,11 +146,13 @@ export async function unhandledInquiries(ctx: AuditContext): Promise<InquiryRow[
  * Cached per request: the nav badge in the app layout and the /today screen itself both
  * render this number, and it takes no arguments, so one statement answers both.
  */
+/** Enquiries nobody has answered, as a scalar SELECT. See PENDING_SUBMISSIONS_COUNT. */
+export const UNHANDLED_INQUIRIES_COUNT =
+  `SELECT count(*)::text FROM inquiries WHERE handled_at IS NULL`;
+
 export const countUnhandledInquiries = cache(async (): Promise<number> => {
   const { query } = await consoleDb();
-  const [row] = await query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM inquiries WHERE handled_at IS NULL`,
-  );
+  const [row] = await query<{ n: string }>(`SELECT (${UNHANDLED_INQUIRIES_COUNT}) AS n`);
   return Number(row?.n ?? 0);
 });
 

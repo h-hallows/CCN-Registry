@@ -118,11 +118,13 @@ export async function unhandledApplications(ctx: AuditContext): Promise<Applicat
   return rows.map(asRow);
 }
 
+/** Applications nobody has decided, as a scalar SELECT. See PENDING_SUBMISSIONS_COUNT. */
+export const UNHANDLED_APPLICATIONS_COUNT =
+  `SELECT count(*)::text FROM provider_applications WHERE handled_at IS NULL`;
+
 export async function countUnhandledApplications(): Promise<number> {
   const { query } = await consoleDb();
-  const [row] = await query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM provider_applications WHERE handled_at IS NULL`,
-  );
+  const [row] = await query<{ n: string }>(`SELECT (${UNHANDLED_APPLICATIONS_COUNT}) AS n`);
   return Number(row?.n ?? 0);
 }
 

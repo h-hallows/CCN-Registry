@@ -79,11 +79,23 @@ export async function listPendingSubmissions(
 }
 
 /** For the nav badge. Deliberately counts nothing but what is still waiting. */
+/**
+ * Submissions waiting on a review, as a scalar SELECT — a complete query with no
+ * alias, so a caller wraps it: `SELECT (${…}) AS n` alone, or beside its three siblings
+ * in `queueCounts`.
+ *
+ * Exported because two shapes of caller need this predicate and neither may own a second
+ * copy of it: `countPendingSubmissions` below runs it on its own, and `queueCounts` in
+ * `lib/queries/queues.ts` composes it with the other three into one statement for the
+ * nav. The definition of "pending" lives here, where the rest of this file's
+ * understanding of a submission lives.
+ */
+export const PENDING_SUBMISSIONS_COUNT =
+  `SELECT count(*)::text FROM credential_submissions WHERE state = 'submitted'`;
+
 export async function countPendingSubmissions(): Promise<number> {
   const { query } = await consoleDb();
-  const [row] = await query<{ n: string }>(
-    `SELECT count(*) AS n FROM credential_submissions WHERE state = 'submitted'`,
-  );
+  const [row] = await query<{ n: string }>(`SELECT (${PENDING_SUBMISSIONS_COUNT}) AS n`);
   return Number(row?.n ?? 0);
 }
 

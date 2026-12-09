@@ -3,10 +3,7 @@ import Link from 'next/link';
 import { requireOperator } from '@/lib/operator';
 import { signOut } from '@/lib/auth';
 import { getToday } from '@/lib/queries/today';
-import { countPendingSubmissions } from '@/lib/queries/submissions';
-import { countPendingRequests } from '@/lib/queries/bench';
-import { countUnhandledInquiries } from '@/lib/queries/intake';
-import { countUnhandledApplications } from '@/lib/queries/applications';
+import { queueCounts } from '@/lib/queries/queues';
 import { Nav } from '@/components/Nav';
 import { mailConfigured, mailMisconfiguration } from '@h-hallows/core/mail';
 import { schemaState } from '@/lib/schemaState';
@@ -119,26 +116,25 @@ export default async function AppLayout({ children }: { children: React.ReactNod
  */
 async function NavWithCounts() {
   const { ctx } = await requireOperator();
-  const [
-    today, pendingSubmissions, pendingRequestCount, unhandledInquiryCount,
-    unhandledApplicationCount,
-  ] = await Promise.all([
-    getToday(ctx),
-    countPendingSubmissions(),
-    countPendingRequests(),
-    countUnhandledInquiries(),
-    countUnhandledApplications(),
-  ]);
+  /*
+   * TWO TRANSACTIONS, NOT FIVE. `queueCounts` is the four nav counts in one statement,
+   * composed from each module's own predicate rather than retyped.
+   *
+   * Measured in `tests/poolDemand.test.ts`: this layout wanted eleven of the pool's
+   * sixteen connections, and it runs under every screen in the console. Four of those
+   * eleven were four separate transactions for four integers.
+   */
+  const [today, counts] = await Promise.all([getToday(ctx), queueCounts()]);
 
   return (
     <Nav
       items={NAV}
       counts={{
         '/today': today.totalActions,
-        '/submissions': pendingSubmissions,
-        '/requests': pendingRequestCount,
-        '/intake': unhandledInquiryCount,
-        '/applications': unhandledApplicationCount,
+        '/submissions': counts.pendingSubmissions,
+        '/requests': counts.pendingRequests,
+        '/intake': counts.unhandledInquiries,
+        '/applications': counts.unhandledApplications,
       }}
     />
   );
