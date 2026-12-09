@@ -48,32 +48,45 @@ export interface Shortlist {
 }
 
 /**
- * The screen itself, and nothing else: no audit row, no metric event.
+ * The same screen, for several cases, in four statements regardless of how many.
  *
- * Separated from `shortlistFor` so that publishing a bench can re-run the identical
- * screen inside its own transaction without emitting a second `shortlist_generated` or
- * a read nobody performed. There must be exactly one implementation of who may be put
- * in front of a household, and this is it — a publish path with its own copy of the
- * filters is the I12 failure in a different costume.
+ * WHY THIS EXISTS. `screenCase` reads the whole roster and the whole credentials table
+ * to screen one case — correctly, because the question is "who on the roster clears this
+ * case's filters" and that is what those two reads are. The cost appears when something
+ * asks it per case in a loop.
  *
- * `run` is the handle or a transaction. Both expose `query` as a property holding an
- * arrow function, so destructuring it does not lose a receiver.
+ * `standingOn` in providerEdits.ts did exactly that, and `saveProviderFields` calls
+ * `standingOn` TWICE — before the UPDATE and after it — because the before/after diff is
+ * what produces the "no longer clears the filters on N live cases" note and the
+ * `casesNoLongerCleared` audit field. Both calls are load-bearing. So for a provider
+ * standing on five live cases, one save was 2 × (1 + 4×5) = 42 statements on one
+ * connection inside one transaction, ten of them full reads of `providers` and ten full
+ * reads of `credentials` — to answer a question about ONE provider. Cost grew as roster
+ * size × standing cases, and being inside a `tx` means no amount of `Promise.all` helps.
+ *
+ * ONE IMPLEMENTATION OF THE FILTERS, which is the constraint that shapes this. I12 says
+ * the decision exists once, in `screen()`, and never in a query — so this batches the
+ * READS and leaves the screening loop exactly as it was, running `screen()` once per
+ * (case, provider) pair in JavaScript. `screenCase` now delegates here, so there is no
+ * second copy of the shaping either.
  */
-export async function screenCase(
+export async function screenCases(
   run: Pick<Tx, 'query'>,
-  caseId: string,
+  caseIds: readonly string[],
   today = new Date(),
-): Promise<Shortlist | null> {
+): Promise<Map<string, Shortlist>> {
   const { query } = run;
+  const out = new Map<string, Shortlist>();
+  if (caseIds.length === 0) return out;
 
-  const [kase] = await query(
+  const cases = await query(
     `SELECT c.id, c.care, c.schedule, c.language_pref, c.rate_band_low, c.rate_band_high,
             c.adl_needs, h.id AS household_id, h.cr_area, h.blocked_provider_ids
        FROM cases c JOIN households h ON h.id = c.household_id
-      WHERE c.id = $1 AND c.deleted_at IS NULL`,
-    [caseId],
+      WHERE c.id = ANY($1::uuid[]) AND c.deleted_at IS NULL`,
+    [[...caseIds]],
   );
-  if (!kase) return null;
+  if (cases.length === 0) return out;
 
   const providers = await query(
     `SELECT p.id, p.full_name, p.type, p.transports, p.status, p.areas, p.availability,
@@ -94,9 +107,14 @@ export async function screenCase(
     credsBy.set(key, list);
   }
 
-  // Prior history with THIS household, used as a raw signal column (never a weight).
+  /*
+   * Prior history with THESE households, used as a raw signal column (never a weight).
+   * Grouped by household as well as provider, because two cases on this list may belong
+   * to different families and the signal is about one family's own experience.
+   */
+  const householdIds = [...new Set(cases.map((k) => String(k.household_id)))];
   const history = await query(
-    `SELECT r.provider_id,
+    `SELECT c.household_id, r.provider_id,
             count(*)                                                        AS prior_referrals,
             count(*) FILTER (
               WHERE c.status = 'ended'
@@ -105,82 +123,110 @@ export async function screenCase(
             avg(EXTRACT(epoch FROM (c.ended_on::timestamptz - c.created_at)) / 604800)
               FILTER (WHERE c.ended_on IS NOT NULL)                         AS avg_weeks
        FROM referrals r JOIN cases c ON c.id = r.case_id
-      WHERE c.household_id = $1
-      GROUP BY r.provider_id`,
-    [String(kase.household_id)],
+      WHERE c.household_id = ANY($1::uuid[])
+      GROUP BY c.household_id, r.provider_id`,
+    [householdIds],
   );
-  const historyBy = new Map(history.map((h) => [String(h.provider_id), h] as const));
-
-  const matchCase = {
-    care: kase.care as CareType,
-    schedule: (kase.schedule as string[]) ?? [],
-    languagePref: (kase.language_pref as string) ?? null,
-    rateBandLow: kase.rate_band_low === null ? null : String(kase.rate_band_low),
-    rateBandHigh: kase.rate_band_high === null ? null : String(kase.rate_band_high),
-    specialtiesWanted: (kase.adl_needs as string[]) ?? [],
-  };
-  const household = {
-    crArea: String(kase.cr_area),
-    blockedProviderIds: ((kase.blocked_provider_ids as string[]) ?? []).map(String),
-  };
-
-  const eligible: ShortlistEntry[] = [];
-  const excluded: ExcludedEntry[] = [];
-
-  for (const raw of providers) {
-    const candidate: Candidate = {
-      id: String(raw.id),
-      fullName: String(raw.full_name),
-      type: raw.type as ProviderType,
-      transports: Boolean(raw.transports),
-      status: raw.status as Candidate['status'],
-      areas: (raw.areas as string[]) ?? [],
-      availability: (raw.availability as string[]) ?? [],
-      specialties: (raw.specialties as string[]) ?? [],
-      languages: (raw.languages as string[]) ?? [],
-      rateHourly: raw.rate_hourly === null ? null : String(raw.rate_hourly),
-      credentials: credsBy.get(String(raw.id)) ?? [],
-    };
-
-    const h = historyBy.get(candidate.id);
-    const result = screen(candidate, matchCase, household, today, {
-      priorReferrals: Number(h?.prior_referrals ?? 0),
-      priorEngagementsEndedWell: Number(h?.ended_well ?? 0),
-      avgEngagementWeeks: h?.avg_weeks == null ? null : Math.round(Number(h.avg_weeks) * 10) / 10,
-    });
-
-    if (result.included) {
-      eligible.push({
-        providerId: candidate.id,
-        fullName: candidate.fullName,
-        type: candidate.type,
-        rateHourly: candidate.rateHourly,
-        rateNotes: (raw.rate_notes as string) ?? null,
-        areas: candidate.areas,
-        languages: candidate.languages,
-        specialties: candidate.specialties,
-        restrictions: (raw.restrictions as string) ?? null,
-        signals: result.signals,
-      });
-    } else {
-      excluded.push({
-        providerId: candidate.id,
-        fullName: candidate.fullName,
-        type: candidate.type,
-        exclusion: result.exclusion,
-      });
-    }
+  const historyByHousehold = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const h of history) {
+    const key = String(h.household_id);
+    const inner = historyByHousehold.get(key) ?? new Map();
+    inner.set(String(h.provider_id), h);
+    historyByHousehold.set(key, inner);
   }
 
-  eligible.sort((a, b) => compareEligible(a.signals, b.signals, a.fullName, b.fullName));
+  for (const kase of cases) {
+    const historyBy = historyByHousehold.get(String(kase.household_id))
+      ?? new Map<string, Record<string, unknown>>();
+    const matchCase = {
+      care: kase.care as CareType,
+      schedule: (kase.schedule as string[]) ?? [],
+      languagePref: (kase.language_pref as string) ?? null,
+      rateBandLow: kase.rate_band_low === null ? null : String(kase.rate_band_low),
+      rateBandHigh: kase.rate_band_high === null ? null : String(kase.rate_band_high),
+      specialtiesWanted: (kase.adl_needs as string[]) ?? [],
+    };
+    const household = {
+      crArea: String(kase.cr_area),
+      blockedProviderIds: ((kase.blocked_provider_ids as string[]) ?? []).map(String),
+    };
 
-  return {
-    caseId: String(kase.id),
-    care: matchCase.care,
-    schedule: matchCase.schedule,
-    eligible,
-    excluded,
-  };
+    const eligible: ShortlistEntry[] = [];
+    const excluded: ExcludedEntry[] = [];
+
+    for (const raw of providers) {
+      const candidate: Candidate = {
+        id: String(raw.id),
+        fullName: String(raw.full_name),
+        type: raw.type as ProviderType,
+        transports: Boolean(raw.transports),
+        status: raw.status as Candidate['status'],
+        areas: (raw.areas as string[]) ?? [],
+        availability: (raw.availability as string[]) ?? [],
+        specialties: (raw.specialties as string[]) ?? [],
+        languages: (raw.languages as string[]) ?? [],
+        rateHourly: raw.rate_hourly === null ? null : String(raw.rate_hourly),
+        credentials: credsBy.get(String(raw.id)) ?? [],
+      };
+
+      const h = historyBy.get(candidate.id);
+      const result = screen(candidate, matchCase, household, today, {
+        priorReferrals: Number(h?.prior_referrals ?? 0),
+        priorEngagementsEndedWell: Number(h?.ended_well ?? 0),
+        avgEngagementWeeks: h?.avg_weeks == null ? null : Math.round(Number(h.avg_weeks) * 10) / 10,
+      });
+
+      if (result.included) {
+        eligible.push({
+          providerId: candidate.id,
+          fullName: candidate.fullName,
+          type: candidate.type,
+          rateHourly: candidate.rateHourly,
+          rateNotes: (raw.rate_notes as string) ?? null,
+          areas: candidate.areas,
+          languages: candidate.languages,
+          specialties: candidate.specialties,
+          restrictions: (raw.restrictions as string) ?? null,
+          signals: result.signals,
+        });
+      } else {
+        excluded.push({
+          providerId: candidate.id,
+          fullName: candidate.fullName,
+          type: candidate.type,
+          exclusion: result.exclusion,
+        });
+      }
+    }
+
+    eligible.sort((a, b) => compareEligible(a.signals, b.signals, a.fullName, b.fullName));
+
+
+    out.set(String(kase.id), {
+      caseId: String(kase.id),
+      care: matchCase.care,
+      schedule: matchCase.schedule,
+      eligible,
+      excluded,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * One case's screen. Delegates, so the shaping exists once.
+ *
+ * `run` is destructured inside rather than taken apart in the signature, because the
+ * caller may hand over a `tx` whose `query` is a bound method rather than an arrow
+ * function, so destructuring it does not lose a receiver.
+ */
+export async function screenCase(
+  run: Pick<Tx, 'query'>,
+  caseId: string,
+  today = new Date(),
+): Promise<Shortlist | null> {
+  return (await screenCases(run, [caseId], today)).get(caseId) ?? null;
 }
 
 /** The screen as the operator asks for it: recorded as a read, and counted. */

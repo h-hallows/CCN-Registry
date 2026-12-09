@@ -89,7 +89,7 @@ import { audit, type AuditContext } from '@/lib/audit';
 import { eligibility, looksLikeUntranslatedSlug, type CredentialLike } from '@h-hallows/core/domain';
 import { providerType, shiftBlock, type ProviderType } from '@h-hallows/core/schema';
 import { asDate, setProviderStatedRate } from '@/lib/queries/providers';
-import { screenCase } from '@/lib/queries/match';
+import { screenCases } from '@/lib/queries/match';
 
 export class ProviderEditError extends Error {}
 
@@ -269,17 +269,31 @@ async function standingOn(tx: Tx, providerId: string): Promise<Standing[]> {
     [providerId],
   );
 
-  const out: Standing[] = [];
-  for (const row of rows) {
-    const screen = await screenCase(tx, row.case_id);
-    const excluded = screen?.excluded.find((e) => e.providerId === providerId);
-    out.push({
+  /*
+   * ONE SCREEN FOR ALL OF THEM, not one per case.
+   *
+   * This was `for (const row of rows) await screenCase(tx, row.case_id)`, and
+   * `screenCase` is four statements of which two are unfiltered reads of the whole
+   * roster and the whole credentials table. `saveProviderFields` calls this function
+   * TWICE — before the UPDATE and after it — because the before/after diff is what
+   * produces the "no longer clears the filters" note and the `casesNoLongerCleared`
+   * audit field, and both calls are load-bearing.
+   *
+   * So a provider standing on five live cases cost 2 × (1 + 4×5) = 42 statements on one
+   * connection inside one transaction, ten of them full reads of `providers`, to answer
+   * a question about one provider. `screenCases` reads the shared rows once and runs the
+   * same `screen()` per pair, so this is four statements whatever N is.
+   */
+  const screens = await screenCases(tx, rows.map((r) => String(r.case_id)));
+  return rows.map((row) => {
+    const excluded = screens.get(String(row.case_id))?.excluded
+      .find((e) => e.providerId === providerId);
+    return {
       caseId: row.case_id,
       household: row.household,
       excludedFor: excluded ? excluded.exclusion.detail : null,
-    });
-  }
-  return out;
+    };
+  });
 }
 
 /** One note naming the households a save has just taken this provider away from. */

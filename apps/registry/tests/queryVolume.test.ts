@@ -175,6 +175,105 @@ describe('reading one provider', () => {
   });
 });
 
+describe('screening several cases', () => {
+  /**
+   * `screenCase` reads the WHOLE roster and the WHOLE credentials table — correctly, because
+   * the question it answers is "who on the roster clears this case's filters". The defect
+   * was asking it once per case in a loop, from `standingOn`, which
+   * `saveProviderFields` calls TWICE per save (the before/after diff is what produces
+   * the "no longer clears the filters" note and the `casesNoLongerCleared` audit field,
+   * so both calls are load-bearing).
+   *
+   * A provider standing on five live cases therefore cost 2 × (1 + 4×5) = 42 statements
+   * on one connection inside one transaction, ten of them full reads of `providers`, to
+   * answer a question about one provider — and inside a `tx`, so no amount of
+   * `Promise.all` would have helped.
+   */
+  async function liveCaseIds(n: number): Promise<string[]> {
+    const rows = await db.query<{ id: string }>(
+      `SELECT c.id::text AS id FROM cases c
+        WHERE c.deleted_at IS NULL AND c.status <> 'ended'
+        ORDER BY c.created_at, c.id LIMIT $1`, [n]);
+    expect(rows.length, `fewer than ${n} live cases in the seed`).toBe(n);
+    return rows.map((r) => r.id);
+  }
+
+  it('costs the same statements for four cases as for one', async () => {
+    const { screenCases } = await import('@/lib/queries/match');
+    const { consoleDb } = await import('@/lib/consoleDb');
+
+    const one = await liveCaseIds(1);
+    const four = await liveCaseIds(4);
+
+    const costOne = await costOf(async () => {
+      const { transaction } = await consoleDb();
+      await transaction((tx) => screenCases(tx as never, one));
+    });
+    const costFour = await costOf(async () => {
+      const { transaction } = await consoleDb();
+      await transaction((tx) => screenCases(tx as never, four));
+    });
+
+    // Non-vacuity: a function that issued nothing would satisfy the equality below.
+    expect(costOne.sql.length, 'screenCases issued no statement').toBeGreaterThan(2);
+
+    /*
+     * STATEMENTS, and that is the opposite of the sibling test above. There the count
+     * was identical and the work was not; here the work is identical — the roster is
+     * read once either way — and it was the count that used to grow with N.
+     */
+    expect(
+      costFour.sql.length,
+      'screening four cases issued more statements than screening one, so something '
+      + 'went back to reading the roster per case',
+    ).toBe(costOne.sql.length);
+  });
+
+  it('gives each case the same answer it gives alone', async () => {
+    /*
+     * The answer has to survive the batching, or this is a faster wrong answer. Each
+     * case's shortlist must be identical whether it was screened on its own or in a
+     * batch of four — which is also what proves the per-household history is still
+     * per-household rather than smeared across the batch.
+     */
+    const { screenCase, screenCases } = await import('@/lib/queries/match');
+    const { consoleDb } = await import('@/lib/consoleDb');
+    const { transaction } = await consoleDb();
+    const ids = await liveCaseIds(4);
+
+    const batched = await transaction((tx) => screenCases(tx as never, ids));
+    for (const id of ids) {
+      const alone = await transaction((tx) => screenCase(tx as never, id));
+      const inBatch = batched.get(id);
+      expect(inBatch, `case ${id} is missing from the batch`).toBeDefined();
+      expect(inBatch!.eligible.map((e) => e.providerId))
+        .toEqual(alone!.eligible.map((e) => e.providerId));
+      expect(inBatch!.excluded.map((e) => `${e.providerId}:${e.exclusion.detail}`))
+        .toEqual(alone!.excluded.map((e) => `${e.providerId}:${e.exclusion.detail}`));
+    }
+  });
+
+  it('and the save path asks for them together rather than one at a time', async () => {
+    /*
+     * `standingOn` is module-private and stays that way — exporting it to make this
+     * assertion would widen the module's surface for a test's convenience. What is
+     * checkable without that is which function it calls, which is the whole fix.
+     */
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const raw = readFileSync(
+      join(import.meta.dirname, '..', 'lib/queries/providerEdits.ts'), 'utf8');
+    // Comments stripped, because the comment explaining the old shape quotes it — and a
+    // source assertion that reads its own explanation as a violation is the rule this
+    // repository keeps relearning: a rule that cannot tell its own explanation from a
+    // violation gets satisfied by deleting the explanation.
+    const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(src, 'providerEdits no longer batches its screens').toContain('screenCases(');
+    expect(src, 'a per-case screen is back in providerEdits')
+      .not.toMatch(/await screenCase\(/);
+  });
+});
+
 describe('the roster itself', () => {
   it('is three statements plus its audit row, however many providers there are', async () => {
     const { listProvidersWithStanding } = await import('@/lib/queries/providers');
