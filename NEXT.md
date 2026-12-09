@@ -1000,3 +1000,105 @@ tree and re-running R21, that **65** is reachable — 79 further sentences — m
 `fee.household-fixed-pct` and surfacing `model.no-registration-fee` on `/pricing` and
 `/apply`. Of the 65 that would remain, the two largest clusters —
 `/pro/documents` (8) and `/enquire` (7) — want rewording rather than registration.
+
+---
+
+## The performance audit, applied — 9 December 2026
+
+Fourteen findings plus five smaller ones. The cost model under all of them, which is the
+part worth keeping: every `consoleDb().query` is a `withRole` transaction — connect,
+BEGIN, `SET LOCAL ROLE`, two `set_config`s, the statement, COMMIT. **Six round trips per
+logical query.** So an N+1 in the console costs 6N, and four reads awaited in sequence
+cost twenty-four where the same four in a wave cost six. That is why almost every fix
+below is about serialisation rather than about SQL.
+
+That overhead is not waste to be optimised away. `withRole`'s own comment records a
+6 December 2026 measurement that Supavisor drops libpq startup `options` and the startup
+packet's `statement_timeout`, so `SET LOCAL` inside a transaction is the only place a
+ceiling can be set and relied on. Hoisting the role switch or the `set_config` calls out
+of the transaction would cut round trips and lose both the RLS posture and the timeout.
+Nothing below does that.
+
+### Applied
+
+- **`getToday`** — ~48 round trips in front of every console screen, because the layout
+  awaits it for one integer in a nav badge. Two waves now.
+- **`rosterRows`** — three independent reads, in parallel.
+- **`standingOn`** — `screenCases` reads the shared rows once, so a save on a provider
+  standing on five cases is four statements rather than forty-two.
+- **`getProvidersWithStanding`** — `/cases/[caseId]` was twenty transactions and twenty
+  pooled connections for five rows. Three statements now, with one audit row per
+  provider preserved.
+- **`integrity()`** — up to 168 sequential round trips on `/audit`, chunked to four.
+- **Per-household audit writes** on `/measure` and `/partners` — batched by `auditReads`,
+  same rows, 25 to a statement.
+- **`audit_log_writes_idx`**, **`audit_log_entity_id_idx`** and the three partial
+  `documents_*_visible_idx` — core 0063 and 0065, all live.
+- **`coverage_gaps`** — narrowed by case id so `coverage_gaps_case_date` is usable. The
+  ids are read unfiltered rather than reusing the live-case list, so gaps on ended cases
+  still appear: reusing it would have been a behaviour change dressed as an optimisation.
+- **`/pro`, `eligibleProviderIds`, `shortlistFor`, `register`, the health route** —
+  independent top-level siblings, now parallel.
+- **`publishBench`** — one `unnest WITH ORDINALITY` insert, which shortens the critical
+  section of a write that `published_shortlists_one_live_per_case` serialises.
+- **Suspense** — the nav counts and the readiness banner stream; the shell flushes
+  without them. The guard stays blocking because it redirects.
+- **`/care`** — `fieldStyle` moved out of a `'use client'` module. Measured: 764 B of
+  route JS and 107 kB first load before, 206 B and 106 kB after.
+- **The operator photograph** — `width`/`height` so the page does not jump.
+
+### Two findings where the repository was right and the audit was not
+
+Worth recording, because both were confidently argued.
+
+**`/care` and the CSP nonce list.** The audit found three `force-dynamic` marketing
+routes missing from `PER_REQUEST_PREFIXES`. Two were real. The third was `/care`, and
+`CCN-external: tests/csp.test.ts` caught the addition on its first run with a test named
+"keeps /care out of the strict list, and this is the trap" — `/care/[service]/[area]` is
+prerendered by `generateStaticParams`, so noncing the prefix would have dropped ten
+pages' structured data. The reasoning now lives in `CCN-core: src/csp.ts` beside the list
+rather than only in a consumer's test.
+
+**`/care` and `force-dynamic` itself.** The audit called it "a page with no per-request
+data and no client component". It reads `searchParams` for its GET form and redirects on
+them, so the declaration is correct and the comment above it already says so. The client
+chunk half of that finding was real and is fixed.
+
+### Not applied, and why
+
+- **`DATABASE_POOL_MAX`.** The audit asks for this to be decided alongside the
+  parallelisation rather than after it, and it is right to. The ceiling is 16 with a
+  10-second `connectionTimeoutMillis`, so saturation fails loudly. The arithmetic moved
+  in both directions: the layout's fan-out went from one at a time to about ten, and
+  `/cases/[caseId]` went from twenty concurrent connections to about four. The densest
+  screen is roughly where it was and the one screen that could exhaust the pool on its
+  own no longer can. Raising the ceiling is a Supabase-side question — the pooler has
+  limits of its own — so it is a deliberate decision rather than a number to nudge.
+- **Combining the four nav count queries into one statement.** It would cut the layout's
+  peak from about ten to seven and save eighteen round trips, and it would put the
+  predicates for "pending" in two places. Four small functions that each own their
+  definition is worth more than the trips.
+- **`inquiries_household_idx`.** `CCN-core: migrations/0050` creates it `IF NOT EXISTS`
+  with a partial clause, and `0024` already created that name without one — so the
+  statement is a no-op and the partial index does not exist. Not a performance problem,
+  because the full index covers everything the partial would. It needs a rename if the
+  smaller one is wanted, and it reads as though it is already there.
+- **`marketingPagesServeWithoutADatabase`** in external's health route is a hardcoded
+  `true`, not a check. The claim holds, but not for the reason the name gives: `/pricing`
+  and `/care/[service]/[area]` both read `rate_ranges`, and they serve without a database
+  because `CCN-external: lib/rates.ts` returns `[]` rather than throwing and both are ISR. The honest
+  version is "marketing pages degrade to their empty state without a database", derived
+  rather than asserted.
+- **The fonts.** `app/globals.css` names Spectral, Libre Franklin and IBM Plex Mono first
+  in each stack and nothing loads them — no `next/font`, no `@font-face`, no font file in
+  either app. So every visitor gets Georgia and the system stack. That is the best
+  possible performance outcome and it is probably not what anybody chose. A design
+  question, not a performance one: `next/font/google` if those faces are meant, or drop
+  them from the stacks so the CSS says what the site looks like.
+
+### Still open
+
+`/measure` fans out eight panels and renders nothing until the slowest returns; a
+`Suspense` per `<Section>` is the right shape once there is a reason. `recentWrites`,
+`documents` and the `/portal/provider/[id]` card each have a narrowing the new indexes
+now make worth doing. None of them is costly today.

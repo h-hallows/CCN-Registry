@@ -226,16 +226,20 @@ export async function register(
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-  const [totals] = await db.query<{ n: string }>(
-    `SELECT count(DISTINCT a.referral_id)::text AS n
-       FROM assignment_log a
-       JOIN cases c ON c.id = a.case_id
-       ${clause}`,
-    params,
-  );
-  const total = Number(totals!.n);
-
-  const wanted = await db.query<{ referral_id: string }>(
+  /*
+   * The count and the page of ids take the same predicate and neither reads the other,
+   * so they go together; only the hydration below depends on the ids. A real count and a
+   * real LIMIT, rather than a JS slice, which is what makes them two statements at all.
+   */
+  const [[totals], wanted] = await Promise.all([
+    db.query<{ n: string }>(
+      `SELECT count(DISTINCT a.referral_id)::text AS n
+         FROM assignment_log a
+         JOIN cases c ON c.id = a.case_id
+         ${clause}`,
+      params,
+    ),
+    db.query<{ referral_id: string }>(
     `SELECT a.referral_id
        FROM assignment_log a
        JOIN referrals r ON r.id = a.referral_id
@@ -246,8 +250,10 @@ export async function register(
       -- to be something GROUP BY already names. a.referral_id is one row per group.
       ORDER BY r.referred_at DESC, a.referral_id
       LIMIT ${Math.max(1, Math.min(limit ?? REGISTER_LIMIT, REGISTER_LIMIT))}`,
-    params,
-  );
+      params,
+    ),
+  ]);
+  const total = Number(totals!.n);
 
   const ids = wanted.map((r) => r.referral_id);
   const rows = ids.length === 0 ? [] : await db.query<SheetRow>(

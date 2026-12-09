@@ -249,9 +249,18 @@ export async function shortlistFor(
   const result = await screenCase(db, caseId, today);
   if (!result) return null;
 
-  await auditRead(ctx, 'case', caseId, { read: 'the candidate list' });
-  await emit('shortlist_generated', { caseId },
-    { candidateCount: result.eligible.length, excludedCount: result.excluded.length });
+  /*
+   * Two independent writes, two transactions, so together. BOTH still happen — the audit
+   * row is the § 3.8 record that somebody looked at this household's candidates, and the
+   * metric is the § 8 series; neither is a guard for the other and neither is optional.
+   * Both are after the `!result` return, so a case that does not resolve is still not
+   * recorded as read.
+   */
+  await Promise.all([
+    auditRead(ctx, 'case', caseId, { read: 'the candidate list' }),
+    emit('shortlist_generated', { caseId },
+      { candidateCount: result.eligible.length, excludedCount: result.excluded.length }),
+  ]);
 
   return result;
 }
