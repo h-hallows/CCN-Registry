@@ -26,6 +26,22 @@ export default async function RosterPage({
   const languages = [...new Set(all.flatMap((s) => s.provider.languages))].sort();
 
   const needle = f.q?.trim().toLowerCase() ?? '';
+  /*
+   * WHETHER A FILTER IS SET, because "no rows" and "your filter matched nothing" were
+   * the same sentence. On a freshly migrated database — which `tests/emptyDatabase.test.ts`
+   * identifies as a real state, "the state of the Vercel deployment the moment a Postgres
+   * is attached" — a new operator opened this screen and read "No provider matches these
+   * filters" with every filter blank. That is the failure this console is otherwise
+   * careful about: they cannot tell whether the system is broken or the data is absent,
+   * and the sentence points them at clearing filters they never set.
+   *
+   * It is also how a policy regression would present. `tests/pageFanOut.test.tsx` says
+   * so from the other direction: "a missing GRANT or a table the operator policy does
+   * not reach returns ZERO ROWS rather than an error... the panel says 'none', and
+   * nothing is logged."
+   */
+  const filtered = Boolean(
+    needle || f.type || f.area || f.language || f.eligibility || f.block);
   const rows = all.filter((s) => {
     const p = s.provider;
     if (f.type && p.type !== f.type) return false;
@@ -107,7 +123,12 @@ export default async function RosterPage({
 
       <Section title="Referred providers" blurb="Providers with a blocking credential sort last and name the credential.">
         {rows.length === 0 ? (
-          <Empty>No provider matches these filters.</Empty>
+          <Empty>
+            {filtered
+              ? `No provider matches these filters. Clear them to see all ${all.length}.`
+              : 'The roster is empty. A provider is created by taking somebody on from '
+                + 'Applications — nothing else in the system adds one.'}
+          </Empty>
         ) : (
           <div className="scroller">
             <table>

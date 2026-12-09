@@ -485,9 +485,15 @@ export default async function MatchCasePage({
                   {coverCandidates.map((c) => (
                     <tr key={c.providerId}>
                       <td>
+                        {/* The two other provider-selection controls on this page carry
+                            an aria-label naming the person; this one did not, so a
+                            screen-reader operator heard "checkbox, unchecked" once per
+                            candidate with the name in an adjacent cell, which is not an
+                            accessible name. */}
                         <input
                           type="checkbox" name="providerId" value={c.providerId}
                           defaultChecked={c.recorded}
+                          aria-label={`Record ${c.fullName} as an alternate for this case`}
                         />
                       </td>
                       <td>

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "CCN Registry OS \u2014 the internal operator console. Schema and domain live in @h-hallows/core; the public platform is a separate repository.",
+  "description": "CCN Registry OS — the internal operator console. Schema and domain live in @h-hallows/core; the public platform is a separate repository.",
   "workspaces": [
     "apps/*"
   ],
@@ -35,5 +35,8 @@
   },
   "engines": {
     "node": ">=20.11"
+  },
+  "dependencies": {
+    "@h-hallows/core": "github:h-hallows/CCN-core#v0.39.2"
   }
 }

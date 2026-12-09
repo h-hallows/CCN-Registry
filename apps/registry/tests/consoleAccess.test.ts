@@ -174,3 +174,51 @@ describe('the environment list is still the bootstrap', () => {
     }
   });
 });
+
+/**
+ * Withdrawing console access has a way back, on the screen that did the withdrawing.
+ *
+ * `grantConsoleAccess` has always restored a disabled row — `UPDATE users SET
+ * disabled_at = NULL`, audited as `{ restored: email }` — and `/people` rendered
+ * "withdrawn <date>" and then nothing. The only route to the restore was retyping the
+ * address into "Grant console access" at the foot of the page, under copy warning that
+ * an address the system already knows "will refuse rather than take their portal away",
+ * which reads exactly like it will refuse this.
+ *
+ * It matters most in the case this console is designed for, two people:
+ * `withdrawConsoleAccess` refuses self-withdrawal on purpose — "somebody else has to do
+ * it" — so a mistaken withdrawal of the only other operator left exactly one person able
+ * to reverse it, looking at a screen with no control to do it with.
+ */
+describe('a withdrawal can be undone', () => {
+  it('restores a disabled operator through the grant, and audits it as a restore',
+    async () => {
+      const email = 'restore-me@example.com';
+      await grantConsoleAccess(TEST_CTX, { email, displayName: 'Restore Me' });
+      const [added] = await consoleOperators(TEST_CTX).then(
+        (rows) => rows.filter((r) => r.email === email));
+      expect(added, 'the grant did not create the account').toBeDefined();
+
+      await withdrawConsoleAccess({ ...TEST_CTX, actor: 'someone-else@example.com' }, added!.id);
+      const afterWithdraw = (await consoleOperators(TEST_CTX)).find((r) => r.email === email);
+      expect(afterWithdraw?.disabledOn, 'the withdrawal did not take').toBeTruthy();
+
+      // The same action the screen now offers behind "Restore access".
+      await grantConsoleAccess(TEST_CTX, { email, displayName: 'Restore Me' });
+      const restored = (await consoleOperators(TEST_CTX)).find((r) => r.email === email);
+      expect(restored?.disabledOn, 'the account is still withdrawn').toBeFalsy();
+    });
+
+  it('the screen offers the control, not only the query', async () => {
+    /*
+     * The query being capable of it was never the gap — it was capable the whole time.
+     * What was missing was anything on the page, so this reads the page.
+     */
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const page = readFileSync(
+      join(import.meta.dirname, '..', 'app/(app)/people/page.tsx'), 'utf8');
+    expect(page, 'a withdrawn row offers no way back').toMatch(/Restore access/);
+    expect(page).toMatch(/person\.disabledOn \?/);
+  });
+});

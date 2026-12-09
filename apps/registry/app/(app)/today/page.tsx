@@ -38,7 +38,7 @@ export default async function TodayPage() {
           {today.ordered.map((b) => (
             <a key={b.key} href={`#${b.key}`} className="inline-flex items-center gap-1.5 hover:underline">
               <span style={{ color: 'var(--ink-soft)' }}>{b.title}</span>
-              <Count n={b.rows.length} />
+              <Count n={b.rows.length} noun={`in ${b.title.toLowerCase()}`} />
             </a>
           ))}
         </nav>
@@ -72,7 +72,7 @@ export default async function TodayPage() {
 
       <Section
         id="blocking" title={today.blocking.title} blurb={today.blocking.blurb}
-        right={<Count n={today.blocking.rows.length} />}
+        right={<Count n={today.blocking.rows.length} noun="blocking a referral" />}
       >
         {today.blocking.rows.length === 0 ? (
           <Empty>No active case has an ineligible referred provider.</Empty>
@@ -101,7 +101,7 @@ export default async function TodayPage() {
 
       <Section
         id="needs-response" title={today.needsResponse.title} blurb={today.needsResponse.blurb}
-        right={<Count n={today.needsResponse.rows.length} />}
+        right={<Count n={today.needsResponse.rows.length} noun="waiting on a reply" />}
       >
         {today.needsResponse.rows.length === 0 ? (
           <Empty>Every open enquiry has a logged call.</Empty>
@@ -137,7 +137,7 @@ export default async function TodayPage() {
 
       <Section
         id="no-physician" title={today.noPhysician.title} blurb={today.noPhysician.blurb}
-        right={<Count n={today.noPhysician.rows.length} />}
+        right={<Count n={today.noPhysician.rows.length} noun="without a physician on record" />}
       >
         {today.noPhysician.rows.length === 0 ? (
           <Empty>Every skilled case has an ordering physician on the household record.</Empty>
@@ -161,7 +161,7 @@ export default async function TodayPage() {
 
       <Section
         id="credentials" title={today.credentialAlerts.title} blurb={today.credentialAlerts.blurb}
-        right={<Count n={today.credentialAlerts.rows.length} />}
+        right={<Count n={today.credentialAlerts.rows.length} noun="credentials to renew" />}
       >
         {today.credentialAlerts.rows.length === 0 ? (
           <Empty>No required credential expires within ninety days.</Empty>
@@ -193,7 +193,7 @@ export default async function TodayPage() {
 
       <Section
         id="thin-bench" title={today.thinBench.title} blurb={today.thinBench.blurb}
-        right={<Count n={today.thinBench.rows.length} />}
+        right={<Count n={today.thinBench.rows.length} noun="benches needing an alternate" />}
       >
         {today.thinBench.rows.length === 0 ? (
           <Empty>Every live case has at least two eligible alternates.</Empty>
@@ -229,7 +229,7 @@ export default async function TodayPage() {
 
       <Section
         id="written-due" title={today.writtenDue.title} blurb={today.writtenDue.blurb}
-        right={<Count n={today.writtenDue.rows.length} />}
+        right={<Count n={today.writtenDue.rows.length} noun="written statements to send" />}
       >
         {today.writtenDue.rows.length === 0 ? (
           <Empty>Every spoken disclosure has its written statement recorded as sent.</Empty>
@@ -266,7 +266,7 @@ export default async function TodayPage() {
 
       <Section
         id="ending-soon" title={today.endingSoon.title} blurb={today.endingSoon.blurb}
-        right={<Count n={today.endingSoon.rows.length} />}
+        right={<Count n={today.endingSoon.rows.length} noun="cases ending soon" />}
       >
         {today.endingSoon.rows.length === 0 ? (
           <Empty>No engagement ends in the next fourteen days.</Empty>

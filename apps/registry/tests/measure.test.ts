@@ -769,7 +769,7 @@ describe('the partner figure on the measurement screen', () => {
     try {
       const [household] = await db.query<{ id: string }>(
         `INSERT INTO households (display_name, dm_name, cr_area)
-         VALUES ('Source Key Fixture', 'A Daughter', 'santa_monica') RETURNING id`,
+         VALUES ('Source Key Fixture', 'A Daughter', 'Santa Monica') RETURNING id`,
       );
       const [kase] = await db.query<{ id: string }>(
         `INSERT INTO cases (household_id, care) VALUES ($1, 'companion') RETURNING id`,

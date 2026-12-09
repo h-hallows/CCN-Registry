@@ -7,7 +7,17 @@
 @theme {
   --color-ink: #16181d;
   --color-ink-soft: #4a4f5a;
-  --color-ink-faint: #767c88;
+  /*
+   * 5.87:1 on the card and 5.48:1 on the page. It was #767c88 — 4.14:1 and 3.86:1, both
+   * under the 4.5:1 required for text below 18.66px.
+   *
+   * This tier carries more of the console's text than --ink does: every Section blurb,
+   * every form hint, every .label (0.6875rem, uppercase, letter-spaced, which is the
+   * hardest case), every <th>, the Empty component, and most date and metadata cells.
+   * The explanations are this tool's main virtue and they were rendered in its least
+   * legible colour, in a dense interface used for long stretches.
+   */
+  --color-ink-faint: #5f6570;
   --color-page: #f7f7f5;
   --color-card: #ffffff;
   --color-line: #e2e2dd;
@@ -40,7 +50,7 @@
   :root:not([data-theme='light']) {
     --ink: #e8e8e4;
     --ink-soft: #a7aab2;
-    --ink-faint: #7c808a;
+    --ink-faint: #969aa4;
     --page: #15161a;
     --card: #1c1e23;
     --line: #2d3037;
@@ -60,7 +70,7 @@
 :root[data-theme='dark'] {
   --ink: #e8e8e4;
   --ink-soft: #a7aab2;
-  --ink-faint: #7c808a;
+  --ink-faint: #969aa4;
   --page: #15161a;
   --card: #1c1e23;
   --line: #2d3037;
@@ -140,7 +150,26 @@ tbody tr:hover { background: color-mix(in oklab, var(--accent-soft) 60%, transpa
 
 .wrap { max-width: 1180px; margin: 0 auto; padding: 0 1rem; }
 
+/*
+ * A WIDE TABLE SCROLLS AT EVERY WIDTH, which it did not.
+ *
+ * `.scroller` was defined ONLY inside `@media (max-width: 640px)`, so above 640px the
+ * class did nothing — while `Section` renders every card as `overflow-hidden`. The
+ * result was not columns off-screen-but-reachable; it was columns gone, with no
+ * scrollbar to hint that anything was missing, and the header row clipped identically so
+ * nothing looked truncated.
+ *
+ * 28 uses, including the compliance disclosure log (8 columns ending in Written sent,
+ * which is the § 1812.5095(f) answer), every action column on /today ("Open vault",
+ * "Renew", "Mark sent"), and /roster, whose width is data-dependent and crosses the
+ * threshold as the roster grows. On a 1280px laptop with the browser not maximised, an
+ * operator reading the compliance screen concluded the table had six columns.
+ *
+ * /audit and /rates were unaffected because they use `overflow-x-auto` directly, which
+ * is how this is a mistake rather than a choice.
+ */
+.scroller { overflow-x: auto; overscroll-behavior-x: contain; }
+
 @media (max-width: 640px) {
   .wrap { padding: 0 1rem; }
-  .scroller { overflow-x: auto; }
 }

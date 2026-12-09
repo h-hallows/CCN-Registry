@@ -4,6 +4,7 @@ import {
 } from '@/app/(app)/actions';
 import { Empty, shortDate, shortDateTime } from '@/components/ui';
 import type { PortalSubjectKind, PortalUser } from '@/lib/domain/portalAccess';
+import { mailConfigured } from '@h-hallows/core/mail';
 
 const WORDING: Record<PortalSubjectKind, { who: string; what: string }> = {
   household: { who: 'the family', what: 'their own screen' },
@@ -118,7 +119,11 @@ export function PortalAccess({
       )}
 
       <div className="px-4 py-4">
-        <ActionForm action={grantAccessAction} submitLabel="Give access and issue a link">
+        <ActionForm
+          action={grantAccessAction}
+          submitLabel="Give access and issue a link"
+          confirm={`Give access and issue a live sign-in link for this ${kind}?`}
+        >
           <input type="hidden" name="kind" value={kind} />
           <input type="hidden" name="subjectId" value={subjectId} />
           <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
@@ -133,10 +138,30 @@ export function PortalAccess({
                 required placeholder="name@example.com" />
             </div>
           </div>
+          {/*
+            * ASKS THE DEPLOYMENT RATHER THAN ASSERTING. "Nothing is emailed" was
+            * hard-coded from before there was a mailer, and `grantAccessAction` calls
+            * `sendMail` and answers "Sent to name@example.com." when one is configured.
+            * So the moment RESEND_API_KEY is set — which is the first item in LAUNCH.md
+            * — this paragraph contradicted the result line directly above it.
+            *
+            * It is the same category error `app/login/page.tsx` was rewritten to remove:
+            * a banner that states a fact about the deployment has to ask the deployment.
+            * The cost of getting it wrong is specific: an operator reads "nothing is
+            * emailed", emails the link themselves, and the family gets two copies of a
+            * single-use token and one message they did not expect — whichever arrives
+            * second looks like a phishing attempt, and reissuing kills the first.
+            */}
           <p className="mt-3 text-[0.6875rem] leading-relaxed" style={{ color: 'var(--ink-faint)' }}>
-            The link works once and lasts seven days. It appears here for you to send —
-            nothing is emailed, and it is not written to any log. One address holds one
-            role and belongs to one {kind}; anything else is refused and says why.
+            {mailConfigured()
+              ? 'The link works once and lasts seven days. It is emailed to them and '
+                + 'also shown here once, in case you want to send a note with it. It is '
+                + 'not written to any log.'
+              : 'The link works once and lasts seven days. It appears here for you to '
+                + 'send — no mail provider is configured on this deployment, so nothing '
+                + 'is emailed, and it is not written to any log.'}
+            {' '}One address holds one role and belongs to one {kind}; anything else is
+            refused and says why.
           </p>
         </ActionForm>
       </div>

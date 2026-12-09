@@ -99,6 +99,47 @@ export default async function People() {
                   </p>
                 ) : null}
 
+                {person.disabledOn ? (
+                  /*
+                   * THE WAY BACK, which this screen did not have.
+                   *
+                   * A withdrawn operator was a dead row with a date on it. The restore
+                   * path existed the whole time — `grantConsoleAccess` sets
+                   * `disabled_at = NULL` and audits it as `{ restored: email }` — and
+                   * the only route to it was retyping the address into "Grant console
+                   * access" at the foot of the page, under copy warning that an address
+                   * already known to the system "will refuse rather than take their
+                   * portal away". Which reads exactly like it will refuse this.
+                   *
+                   * `components/PortalAccess.tsx` offers "Restore this account" for all
+                   * four portals, so three of the four surfaces in this codebase had it.
+                   *
+                   * It matters most in the case this console is designed for: two
+                   * people. `consoleAccess.ts` guarantees nobody can withdraw
+                   * themselves, "somebody else has to do it" — so a mistaken withdrawal
+                   * of the only other operator leaves exactly one person who could
+                   * reverse it, looking at a screen with no control to do it with.
+                   */
+                  <div className="mt-3">
+                    <Disclose summary="Restore access">
+                      <p className="mb-2 text-xs" style={{ color: 'var(--ink-soft)' }}>
+                        Their account was kept, because the audit trail names them.
+                        Restoring it lets them sign in again and reads the same as the
+                        original grant on the audit screen.
+                      </p>
+                      <ActionForm
+                        action={grantConsoleAccessAction}
+                        submitLabel="Restore access"
+                        confirm={`Restore console access for ${person.email}? They will `
+                          + 'again be able to read every household on this platform.'}
+                      >
+                        <input type="hidden" name="email" value={person.email} />
+                        <input type="hidden" name="displayName" value={person.email} />
+                      </ActionForm>
+                    </Disclose>
+                  </div>
+                ) : null}
+
                 {!person.disabledOn && person.email !== operator.email ? (
                   <div className="mt-3">
                     <Disclose summary="Withdraw access">

@@ -4,6 +4,7 @@ import { mailConfigured, mailMisconfiguration } from '@h-hallows/core/mail';
 import { getOperator, operatorCount } from '@/lib/auth';
 import { AUDIENCES, REFUSALS } from '@/lib/frontDoor';
 import { schemaState, type SchemaState } from '@/lib/schemaState';
+import { databaseLine } from '@/lib/deploymentLines';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,16 +28,54 @@ export const dynamic = 'force-dynamic';
  * A SIGNED-IN OPERATOR IS SENT STRAIGHT ON. They have read this.
  */
 export default async function FrontDoor() {
-  if (await getOperator()) redirect('/today');
+  /*
+   * THE SESSION PROBE IS GUARDED, AND THE REDIRECT IS CONDITIONAL. Two defects, and both
+   * made this page useless in exactly the state it was built for.
+   *
+   * `getOperator()` opens a transaction, so it THROWS when the database is unreachable.
+   * It was awaited unguarded on the first line, so the page fell into `app/error.tsx`
+   * and rendered "Something went wrong" — while `lib/schemaState.ts` below it is written
+   * with great care never to throw, for a reason its own comment gives: "both callers
+   * exist to report failure, and a reporter that fails reports only that something is
+   * wrong." That contract was defeated one line above the call site.
+   *
+   * And the redirect was unconditional, so the readiness panel — database, sign-in mail,
+   * who may sign in — was reachable ONLY by somebody not signed in. The founder, holding
+   * a fourteen-day session cookie, could not see it at all without signing out. At 2am
+   * with the database down, every console screen errors, this page errors too because
+   * the cookie is still valid, and the one page in the system that would have said
+   * "Configured, and it did not answer" is the page they cannot reach.
+   */
+  let signedIn = false;
+  try {
+    signedIn = Boolean(await getOperator());
+  } catch {
+    // The panel below is the report. Failing to read a session is itself a symptom, and
+    // this page's whole job is to say what the symptom is.
+  }
 
   const [schema, permitted] = await Promise.all([schemaState(), operatorCount()]);
   const mailProblem = mailConfigured() ? null : mailMisconfiguration();
   const canSignSomebodyIn = !mailProblem && permitted > 0 && schema.database === 'ok';
 
+  // Sent straight on only when there is a console to be sent to. Otherwise they get the
+  // panel, with a line saying why they are looking at it.
+  if (signedIn && schema.database === 'ok' && schema.schema === 'applied') redirect('/today');
+
   return (
     <main className="wrap" style={{ maxWidth: '58rem', paddingBlock: '3.5rem' }}>
       <header style={{ maxWidth: '36rem' }}>
         <p className="label">CCN Registry</p>
+        {signedIn ? (
+          <p
+            className="mt-2 text-sm"
+            style={{ color: 'var(--color-expired)' }}
+            role="status"
+          >
+            You are signed in. This deployment cannot currently serve the console &mdash;
+            what is wrong is below.
+          </p>
+        ) : null}
         <h1 className="mt-2 text-2xl font-semibold tracking-tight">
           The operations tool for a California nurses&rsquo; registry
         </h1>
@@ -177,19 +216,6 @@ export default async function FrontDoor() {
  * was not answering at all. Two separate facts collapsed into one cheerful line on the
  * panel whose whole purpose is to say what is wrong.
  */
-function databaseLine(state: SchemaState): string {
-  if (state.database === 'not_configured') {
-    return 'No connection string is set on this deployment';
-  }
-  if (state.database === 'unreachable') return 'Configured, and it did not answer';
-  if (state.schema === 'absent') return 'Connected, and no schema has been applied';
-  if (state.schema === 'unknown') return 'Connected, and this build cannot tell';
-  if (state.pending > 0) {
-    return `Connected, ${state.pending} migration${state.pending === 1 ? '' : 's'} `
-      + 'behind this build';
-  }
-  return 'Connected, schema current';
-}
 
 function Row({ label, ok, value, note }: {
   label: string; ok: boolean; value: string; note: string | null;

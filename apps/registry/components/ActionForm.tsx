@@ -191,12 +191,40 @@ export function ActionForm({
       {children}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Submit label={submitLabel} primary={primary} confirm={confirm} />
-        {state?.error ? (
-          <span className="text-xs" style={{ color: 'var(--color-expired)' }}>{state.error}</span>
-        ) : null}
-        {state?.ok ? (
-          <span className="text-xs" style={{ color: 'var(--color-ok)' }}>{state.ok}</span>
-        ) : null}
+        {/*
+          * ONE LIVE REGION, ALWAYS RENDERED, AND THE WORDS CARRY THE OUTCOME.
+          *
+          * Three defects in the two spans this replaces, and they compounded.
+          *
+          * It was announced to nobody. The result of every write in this console — "Call
+          * logged.", "Referral status updated.", or the refusal — appeared in a plain
+          * span inserted after focus had already left the submit button, and the
+          * confirmation panel deliberately returns focus nowhere on a save ("the answer
+          * the operator wants to read then is the one the server sent back"). A
+          * screen-reader operator got silence; a sighted operator who had scrolled — and
+          * these forms sit at the foot of screens over a thousand lines long — got
+          * nothing either. So they pressed it again.
+          *
+          * Success and failure were told apart by colour alone: --color-expired against
+          * --color-ok, same size, same weight, same place, both declarative sentences.
+          * Nothing in the markup or the words said which had happened.
+          *
+          * RENDERED EVEN WHEN IDLE, which is the part that is easy to get wrong: a live
+          * region inserted into the document at the same moment as its content is not
+          * reliably announced. The element has to be there first.
+          */}
+        <p
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="text-xs"
+          style={{
+            color: state?.error ? 'var(--color-expired)' : 'var(--color-ok)',
+            margin: 0,
+          }}
+        >
+          {state?.error ? `Not recorded — ${state.error}` : (state?.ok ?? '')}
+        </p>
       </div>
       {/* Shown once, and only here. A sign-in link is a credential: it is not logged,
           not audited and not re-readable after this render. */}

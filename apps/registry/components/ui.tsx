@@ -148,16 +148,30 @@ export function Banner({
   );
 }
 
-export function Count({ n }: { n: number }) {
+/**
+ * A queue size in the nav, with the thing it counts said out loud.
+ *
+ * TWO CHANGES, AND THE SECOND IS THE ONE THAT MATTERS. It rendered a bare integer even
+ * when that integer was zero, so a quiet morning showed "Today 0 Enquiries 0
+ * Applications 0 Requests 0 Submissions 0" — five grey zeros, which teaches an operator
+ * to stop looking at the place a real number will appear. A badge now renders only when
+ * there is something in the queue.
+ *
+ * And nothing said what the number counted or who was waiting on whom. A screen reader
+ * read "Requests 4"; a sighted reader had to know. As it happens all five of these count
+ * work on the operator, which is good design that nothing stated — so `noun` states it,
+ * both as an accessible name and as a tooltip.
+ */
+export function Count({ n, noun }: { n: number; noun: string }) {
+  if (n <= 0) return null;
   return (
     <span
       className="nums inline-flex min-w-5 justify-center rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold"
-      style={{
-        background: n > 0 ? 'var(--accent)' : 'var(--line-soft)',
-        color: n > 0 ? 'var(--page)' : 'var(--ink-faint)',
-      }}
+      style={{ background: 'var(--accent)', color: 'var(--page)' }}
+      title={`${n} ${noun}`}
     >
-      {n}
+      <span aria-hidden="true">{n}</span>
+      <span className="sr-only">{`${n} ${noun}`}</span>
     </span>
   );
 }

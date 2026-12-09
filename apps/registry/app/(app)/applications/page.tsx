@@ -92,7 +92,12 @@ export default async function Applications() {
 
               {a.experienceNote ? (
                 <div className="mt-4">
-                  <dt className="label">Experience, in their words</dt>
+                  {/* A <p>, not a <dt>: this sits outside the <dl> that closes
+                      above, so a <dt> here carried no term semantics and was invalid —
+                      the heading was announced as loose text with no tie to the
+                      paragraph under it. Every other dt on this screen is correctly
+                      inside its list. */}
+                  <p className="label">Experience, in their words</p>
                   <p className="mt-1 whitespace-pre-wrap text-sm">{a.experienceNote}</p>
                 </div>
               ) : null}
@@ -194,7 +199,12 @@ export default async function Applications() {
 
               <div className="mt-4">
                 <Disclose summary="Not somebody we would refer" tone="quiet">
-                  <ActionForm action={declineApplicantAction} submitLabel="Record it">
+                  <ActionForm
+                    action={declineApplicantAction}
+                    submitLabel="Record as declined"
+                    confirm={'Record this applicant as declined? The application '
+                      + 'leaves the queue permanently.'}
+                  >
                     <input type="hidden" name="applicationId" value={a.id} />
                     <label className="label" htmlFor={`dec-${a.id}`}>Why</label>
                     <input id={`dec-${a.id}`} name="reason" className="input" required

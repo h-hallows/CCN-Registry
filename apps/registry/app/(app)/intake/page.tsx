@@ -113,7 +113,12 @@ export default async function Intake() {
 
               {q.message ? (
                 <div className="mt-4">
-                  <dt className="label">In their words</dt>
+                  {/* A <p>, not a <dt>: this sits outside the <dl> that closes
+                      above, so a <dt> here carried no term semantics and was invalid —
+                      the heading was announced as loose text with no tie to the
+                      paragraph under it. Every other dt on this screen is correctly
+                      inside its list. */}
+                  <p className="label">In their words</p>
                   <p className="mt-1 whitespace-pre-wrap text-sm">{q.message}</p>
                 </div>
               ) : null}
@@ -277,7 +282,12 @@ export default async function Intake() {
 
               <div className="mt-4">
                 <Disclose summary="We cannot help with this one" tone="quiet">
-                  <ActionForm action={turnAwayInquiryAction} submitLabel="Record it">
+                  <ActionForm
+                    action={turnAwayInquiryAction}
+                    submitLabel="Record as turned away"
+                    confirm={'Record this enquiry as turned away? It leaves the queue '
+                      + 'for good — nothing in the console reopens it.'}
+                  >
                     <input type="hidden" name="inquiryId" value={q.id} />
                     <label className="label" htmlFor={`away-${q.id}`}>Why</label>
                     <input id={`away-${q.id}`} name="reason" className="input" required

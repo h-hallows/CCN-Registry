@@ -132,6 +132,8 @@ export default async function SubmissionsPage() {
                   <ActionForm
                     action={acceptSubmissionAction}
                     submitLabel="Accept and record the credential"
+                    confirm={'Record this as a verified credential? It takes effect at '
+                      + 'once and may make this provider eligible for referral.'}
                     primary
                   >
                     <input type="hidden" name="submissionId" value={s.id} />

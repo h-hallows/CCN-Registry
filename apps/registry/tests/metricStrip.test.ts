@@ -73,18 +73,33 @@ describe('the five figures', () => {
      * that failed in March read as clean in May — and the number is meant to be one an
      * operator can be proud of, which a rolling amnesty would quietly undermine.
      */
+    /*
+     * INSERTED BACKDATED, not edited into the past. Migration 0062 made
+     * `service_failures` append-only — a missed shift is a fact about a day, and moving
+     * its date moves the figure this whole screen exists to report — so an UPDATE here
+     * is refused, correctly.
+     *
+     * The fixture is better for it: recording an old failure is what the console
+     * actually does, and the previous version quietly skipped itself whenever the seed
+     * happened to hold no failure (`if (!kase) return`), so on a seed without one the
+     * assertion below proved nothing.
+     */
     const [kase] = await db.query<{ id: string }>(
-      `SELECT case_id AS id FROM service_failures ORDER BY on_date LIMIT 1`);
-    if (!kase) return;
+      `SELECT c.id FROM cases c
+        WHERE c.deleted_at IS NULL AND c.status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM service_failures f WHERE f.case_id = c.id)
+        ORDER BY c.created_at, c.id LIMIT 1`);
+    expect(kase, 'no clean active case to fail; the seed changed').toBeDefined();
     await db.query(
-      `UPDATE service_failures SET on_date = $2 WHERE case_id = $1`,
-      [kase.id, '2024-01-15']);
+      `INSERT INTO service_failures (case_id, kind, on_date, note)
+       VALUES ($1, 'missed_shift', $2, 'Backdated, to prove the figure has no window.')`,
+      [kase!.id, '2024-01-15']);
     const strip = await metricStrip(TEST_CTX);
     const [clean] = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM cases c
         WHERE c.deleted_at IS NULL AND c.status = 'active' AND c.id = $1
           AND NOT EXISTS (SELECT 1 FROM service_failures f WHERE f.case_id = c.id)`,
-      [kase.id]);
+      [kase!.id]);
     expect(clean!.n, 'an old failure stopped counting').toBe(0);
     expect(strip.cleanActiveCases).toBeGreaterThanOrEqual(0);
   });

@@ -28,12 +28,32 @@ export default async function CasesPage({
             {valid ? ` with status ${STATUS_LABEL[valid]}` : ''}
           </p>
         </div>
+        {/*
+          * THE ACTIVE FILTER IS NOT COLOUR ALONE. Seven links differing only by
+          * `--ink` against `--ink-faint` — no aria-current, no weight, no underline. A
+          * screen reader read seven identical links, and a reader with low vision
+          * looking at 3 cases out of 40 had no indication that a filter was applied.
+          * The heading above does say "3 cases with status Ended", which was the saving
+          * grace and is not a reason for the control itself to be ambiguous.
+          */}
         <nav className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-          <a href="/cases" className="hover:underline"
-            style={{ color: valid ? 'var(--ink-faint)' : 'var(--ink)' }}>All</a>
+          <a
+            href="/cases"
+            aria-current={valid ? undefined : 'true'}
+            className={valid ? 'hover:underline' : 'font-semibold underline underline-offset-4'}
+            style={{ color: valid ? 'var(--ink-faint)' : 'var(--ink)' }}
+          >
+            All
+          </a>
           {STATUSES.map((s) => (
-            <a key={s} href={`/cases?status=${s}`} className="hover:underline"
-              style={{ color: valid === s ? 'var(--ink)' : 'var(--ink-faint)' }}>
+            <a
+              key={s}
+              href={`/cases?status=${s}`}
+              aria-current={valid === s ? 'true' : undefined}
+              className={valid === s
+                ? 'font-semibold underline underline-offset-4' : 'hover:underline'}
+              style={{ color: valid === s ? 'var(--ink)' : 'var(--ink-faint)' }}
+            >
               {STATUS_LABEL[s]}
             </a>
           ))}
@@ -42,7 +62,12 @@ export default async function CasesPage({
 
       <Section title="Household cases">
         {rows.length === 0 ? (
-          <Empty>No case with that status.</Empty>
+          <Empty>
+            {valid
+              ? 'No case has that status.'
+              : 'No case exists yet. Opening an enquiry as a case on Enquiries is what '
+                + 'creates the first household.'}
+          </Empty>
         ) : (
           <div className="scroller">
             <table>

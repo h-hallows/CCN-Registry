@@ -148,7 +148,9 @@ export default async function RatesPage() {
           to plan a change, or date it today to correct one."
       >
         <div className="px-4 py-4">
-          <ActionForm action={postRateBandAction} submitLabel="Post it" primary resetOnSuccess>
+          <ActionForm action={postRateBandAction}
+                confirm={'Post this band? It becomes what the public pricing pages '
+                  + 'quote. A band is superseded by a later one, never edited.'} submitLabel="Post it" primary resetOnSuccess>
             <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
               <label className="block">
                 <span className="label">Service</span>

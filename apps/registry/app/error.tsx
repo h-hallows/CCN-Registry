@@ -37,6 +37,19 @@ export default function ErrorPage({
         >
           Try again
         </button>
+        {/*
+          * A SECOND MOVE, because a retry button on its own is a loop. If the database
+          * is down, "try again" fails again, and the operator at 2am has nothing else on
+          * the screen. The front page is the readiness panel — it never throws, by
+          * design — and /api/health is the same facts as JSON. Plain anchors rather than
+          * `Link`, because this boundary renders when the router is already unhappy.
+          */}
+        <p className="mt-4 text-xs leading-relaxed" style={{ color: 'var(--ink-faint)' }}>
+          If it keeps failing, the{' '}
+          <a href="/" className="underline">deployment page</a> says whether the database
+          and the sign-in mail are reachable, and never needs them to say so.{' '}
+          <a href="/api/health" className="underline">The same as JSON.</a>
+        </p>
       </div>
     </div>
   );
