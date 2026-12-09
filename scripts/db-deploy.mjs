@@ -23,8 +23,11 @@
  * the version of it that only looks is the one that should be easy to run.
  *
  * ON POOLERS. Migrations are DDL and `CREATE TRIGGER` fails through Supabase's
- * transaction pooler on 6543. If that happens the message says so: set `DIRECT_URL` to
- * the session pooler or the direct connection on 5432 and run it again.
+ * transaction pooler on 6543, so this asks `chooseConnection` for a connection that is
+ * not one — Vercel sets `POSTGRES_URL` to 6543 and `POSTGRES_URL_NON_POOLING` to 5432,
+ * and picking the first of those by name was a coin toss that landed wrong. If the
+ * pooled string is the ONLY one set it is still used, and the failure message below says
+ * what to set. Nothing partial is left behind either way.
  */
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -47,6 +50,13 @@ useSupabaseRootCa();
 const chosen = chooseConnection(
   targetIsLocal,
   targetIsLocal ? 'a database on this machine' : `the database behind ${target}`,
+  /*
+   * `forDdl` EVEN FOR THE CHECK, and deliberately: the check exists to predict what the
+   * apply will do, so it has to read the same database through the same connection. A
+   * check that quietly used the pooled string would still count the migrations right and
+   * would still be reporting on a connection the apply is not going to use.
+   */
+  { forDdl: true },
 );
 if (!chosen.ok) {
   console.error(chosen.message);

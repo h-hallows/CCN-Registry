@@ -94,7 +94,10 @@ describe('minting an operator sign-in link', () => {
       ['real@example.com', 'http://localhost:3000'],
       { OPERATOR_EMAILS: 'real@example.com', DATABASE_URL: NOWHERE },
     );
-    expect(output).toMatch(/Writing to 127\.0\.0\.1\/nothing as nobody/);
+    // THE PORT IS PART OF THE IDENTITY, not decoration. Two Supabase connection strings
+    // differ only in it — 6543 is the transaction pooler and 5432 the session pooler —
+    // and a line naming the host alone cannot tell a reader which one a run is using.
+    expect(output).toMatch(/Writing to 127\.0\.0\.1:1\/nothing as nobody/);
     expect(output, 'the password reached the output').not.toMatch(/nobody:nobody/);
   });
 });

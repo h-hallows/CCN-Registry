@@ -93,8 +93,29 @@ export function useSupabaseRootCa() {
   }
 }
 
-const CANDIDATES = ['DATABASE_URL', 'POSTGRES_URL', 'POSTGRES_URL_NON_POOLING',
+/**
+ * Every environment variable this module will read a connection string out of, in
+ * precedence order. EXPORTED because `tests/connectionChoice.test.ts` sweeps it: the
+ * rule being tested is "choosing clears every other candidate", and a rule about *every*
+ * candidate cannot be tested against a list the test keeps its own copy of. Add a name
+ * here and the test covers it without being edited.
+ */
+export const CANDIDATES = ['DATABASE_URL', 'POSTGRES_URL', 'POSTGRES_URL_NON_POOLING',
   'DATABASE_URL_UNPOOLED', 'DIRECT_URL'];
+
+/**
+ * The port Supabase serves its TRANSACTION pooler on. DDL fails through it — not
+ * loudly and not always, which is the problem: `CREATE TRIGGER` is rejected outright,
+ * while a plain `CREATE TABLE` goes through, so a migration run can get halfway and
+ * stop. 5432 is the session pooler and the direct connection, where DDL is fine.
+ *
+ * SO THE RULE IS ABOUT THE STATEMENT, NOT THE SCRIPT: anything applying DDL asks for
+ * `{ forDdl: true }` and gets a non-transaction-pooler connection if one is set, rather
+ * than every caller remembering which env var Vercel happens to have called it. The
+ * pooled string is still accepted when it is the only one there — a refusal would be
+ * worse than an error message that says exactly what to set.
+ */
+const TRANSACTION_POOLER_PORT = '6543';
 
 /**
  * Choose the connection whose locality matches where the result is going, and say which
@@ -104,16 +125,29 @@ const CANDIDATES = ['DATABASE_URL', 'POSTGRES_URL', 'POSTGRES_URL_NON_POOLING',
  * to print and exit on. It does not exit itself: a script that mints a credential should
  * own its own control flow.
  */
-export function chooseConnection(destinationIsLocal, destinationLabel) {
+export function chooseConnection(destinationIsLocal, destinationLabel, { forDdl = false } = {}) {
   const found = [];
   for (const key of CANDIDATES) {
     const value = process.env[key];
     if (!value) continue;
     if (found.some((c) => c.value === value)) continue;
     let host = null;
-    try { host = new URL(value).hostname; } catch { /* reported as unparseable */ }
-    found.push({ key, value, host, local: host ? LOCAL.test(host) : null });
+    let pooled = false;
+    try {
+      const u = new URL(value);
+      host = u.hostname;
+      pooled = u.port === TRANSACTION_POOLER_PORT;
+    } catch { /* reported as unparseable */ }
+    found.push({ key, value, host, pooled, local: host ? LOCAL.test(host) : null });
   }
+
+  /*
+   * A STABLE sort, so this reorders nothing when no transaction pooler is in the list:
+   * the documented precedence above survives, and the only change is that a 6543 string
+   * loses to one that is not. Done before the locality filter so the chosen candidate is
+   * the best of the matching ones, not the first one that happened to match.
+   */
+  if (forDdl) found.sort((a, b) => Number(a.pooled) - Number(b.pooled));
 
   if (found.length === 0) {
     return {
@@ -145,7 +179,41 @@ export function chooseConnection(destinationIsLocal, destinationLabel) {
   }
 
   const chosen = matching[0];
+
+  /*
+   * THE CHOSEN CONNECTION IS NOW THE ONLY CONNECTION THIS PROCESS CAN SEE, and that is
+   * the whole point of the delete loop rather than a tidiness measure.
+   *
+   * Setting `DATABASE_URL` alone was not enough and failed silently in the worst
+   * available way. `db:deploy:remote` spawns core's migration runner as a child, which
+   * inherits this environment and resolves its own target with `resolveMigrationConfig`
+   * — and that prefers DIRECT_URL over DATABASE_URL, correctly, because migrations must
+   * not go through a pooler. `.env` sets DIRECT_URL to the Docker database on this
+   * laptop. So the run chose production here, announced production here, and then
+   * migrated localhost:5433 and printed "no pending migrations", which is true of the
+   * local database and says nothing whatever about the one named on the line above.
+   *
+   * A choice made in this module has to be a choice for every resolver downstream of it,
+   * including ones in another package that this file does not import and cannot see. The
+   * only way to say that is to leave them nothing else to choose from.
+   */
+  for (const key of CANDIDATES) delete process.env[key];
   process.env.DATABASE_URL = chosen.value;
+
+  /*
+   * For DDL, also name it DIRECT_URL — which is not a second guess at the same thing but
+   * the explicit statement core asks for. `resolveMigrationConfig` refuses a bare
+   * `*.pooler.supabase.com` under DATABASE_URL whatever its port, because a hostname
+   * cannot prove it is the session pooler, and it tells the deployer to set DIRECT_URL
+   * instead. `forDdl` has already preferred a non-6543 string, so this run is that
+   * deployer, saying so once in the place core reads.
+   *
+   * NOT when the chosen string IS a transaction pooler: then core's refusal is right and
+   * this must not route around it. A migration that dies partway through 0001 is a worse
+   * outcome than a script that stops with an error naming the variable to set.
+   */
+  if (forDdl && !chosen.pooled) process.env.DIRECT_URL = chosen.value;
+
   return { ok: true, ...chosen };
 }
 
@@ -153,7 +221,8 @@ export function chooseConnection(destinationIsLocal, destinationLabel) {
 export function describeConnection(chosen) {
   try {
     const u = new URL(chosen.value);
-    return `${u.hostname}${u.pathname} as ${u.username || '(no user)'} (from ${chosen.key})`;
+    const port = u.port ? `:${u.port}` : '';
+    return `${u.hostname}${port}${u.pathname} as ${u.username || '(no user)'} (from ${chosen.key})`;
   } catch {
     return `the database in ${chosen.key}`;
   }

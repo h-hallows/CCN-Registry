@@ -47,9 +47,23 @@ npm run db:deploy:remote -- https://ccn-registry.vercel.app
 whatever `DATABASE_URL` is exported in that shell, and with none it quietly migrates an
 embedded database no deployment uses.)
 
-If that fails on `CREATE TRIGGER`, the migration is going through the transaction pooler.
-Set `DIRECT_URL` to the session pooler or direct connection on **port 5432**, not 6543.
-`README.md` has the long version of why.
+Both commands pick a connection that is **not** the transaction pooler when one is set,
+because migrations are DDL and `CREATE TRIGGER` is rejected on 6543. Vercel injects
+`POSTGRES_URL` on 6543 and `POSTGRES_URL_NON_POOLING` on 5432, so choosing the first by
+name was a coin toss. If the pooled string is the only one there, the run stops and names
+the variable to set rather than half-applying a migration. `README.md` has the long
+version of why.
+
+**Read the second line of the output, not the first.** The first says which connection the
+script chose; the second says which database the migration runner actually opened. They
+were once different — `.env` sets `DIRECT_URL` to the Docker database on this laptop, the
+runner prefers `DIRECT_URL` over `DATABASE_URL`, and a run announced production and then
+reported `no pending migrations` about localhost. Choosing a connection now clears every
+other one out of the environment, and `apps/registry/tests/connectionChoice.test.ts` holds
+that rule for every variable name the resolution knows.
+
+The four migrations that were outstanding — 0057 through 0060 — were applied to production
+on 8 December 2026. Both `/api/health` endpoints report 60 applied.
 
 Then give the console's own role a password and point `DATABASE_URL` at it:
 
