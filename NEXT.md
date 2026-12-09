@@ -797,3 +797,206 @@ layout and the branch is gone. `vercel.json` at the repository root sets the bui
 command and output directory, so the deployment does not need a Root Directory set in
 the dashboard — if Vercel ever disagrees, setting it to `apps/registry` is the fallback
 and nothing else has to change.
+
+---
+
+## What six parallel audits found and what is still open — 8 December 2026
+
+Six read-only audits ran against all three repositories: core invariants, the claims
+register, security and RLS, performance, schema and data integrity, and console
+operability. What they found divided cleanly, and the division is the useful part.
+
+**They found almost no live confidentiality break.** Every portal path scopes through
+RLS, the partner projections leak nothing, the four-audience matrix is real, and the
+auth code is better than most. What they found instead was a recurring shape: a rule
+this codebase states in a comment, enforced by a test that could only see one instance
+of it. 0034 predicted that a table-wide grant on `cases` would re-open the door codes and
+said `tests/rls.test.ts` would catch it; the assertion read one grantee and the migration
+that did it granted to another role. 0040 wrote "a trigger is a second opinion: without
+the GRANT the statement is refused before any trigger is consulted" one line below the
+grant that broke it, and the test beside it required the surplus privilege.
+
+Applied: migrations 0061, 0062, 0063 and the register changes, all live on production
+(62 applied, 0 pending). What follows is what was found and deliberately not done.
+
+### Needs a decision or a credential, not code
+
+**CCN-external connects as the schema owner, which holds `rolbypassrls`.** The console
+was fixed — 0040/0045 created `ccn_console` (`NOBYPASSRLS`), `mint-console-password.mjs`
+gave it a login, and every read goes through it. The public platform never got the
+equivalent, so RLS on the four-audience surface rests on `asPortalUser` dropping
+privilege inside the process, and the control on that is a test that greps `lib/` for
+`await getDb()` against a ten-entry allow-list. One new module added to that list with a
+plausible reason runs with RLS bypassed.
+
+`scripts/sql/app-role.sql` says this cannot be done yet because `ccn_app` has no DELETE
+and the portals delete from `sessions`. **That note is stale**: 0040:67 is `GRANT DELETE
+ON TABLE sessions TO ccn_console`, which is precedent for exactly the narrow grant it
+says is missing. The work is `ALTER ROLE ccn_app WITH LOGIN`, a password minted the way
+the console's was, `DATABASE_URL` on the external project pointed at it, and the three
+session deletes moved behind a `SECURITY DEFINER` function so the prohibition on granting
+`ccn_app` DELETE stays intact. That is a deployment change with a new environment
+variable, so it is yours.
+
+**`RESEND_API_KEY` and `MAIL_FROM`, on both projects.** Unchanged and still the only
+thing stopping anybody signing in. Resend verifies a DOMAIN, not a business name.
+
+### Core — found, not fixed
+
+**I12 holds only at the instant of publication.** `trg_bench_eligible` fires on
+`published_shortlist_items` writes and there is no trigger on `providers`, `credentials`
+or `households`, so every precondition it checked can be revoked afterwards and nothing
+in SQL notices. `appears_available` on `v_shortlist_items_client` is expiry-only — a
+soft-deleted or never-filed required credential produces no row, so `NOT EXISTS` is true
+and the view says available — and `blocked_provider_ids` is absent from it entirely. The
+household's insert policy on `shortlist_requests` checks bench membership rather than
+eligibility, which 0013's own header says is there to stop exactly this.
+
+The fix is one `SECURITY DEFINER` boolean predicate, `provider_referable_to_case(provider,
+case)`, called by the bench trigger, by the view's advisory column, and by a new
+validation trigger on `shortlist_requests` — so every surface answers one predicate
+instead of three approximations of it. `SECURITY DEFINER` is load-bearing there:
+`lapsed_required_credentials()` is invoker-rights, so under a household's claim inside a
+`security_invoker` view it reads zero credential rows and returns "eligible". 0059's
+`partner_availability()` is the pattern to copy.
+
+**Assertions about the running schema are made by reading migration files.**
+`tests/events.test.ts` checks the `site_event_name` vocabulary, "declares no column for
+an address, an agent or a referrer" and "refuses the public role any read" by
+`expect(sql).toMatch(...)` over 0057's text. `ALTER TABLE site_events ADD COLUMN
+user_agent text` in a later migration leaves all three green. `tests/continuity.test.ts`
+states the rule: "read out of the catalogue rather than out of the migration file,
+because the file is what was written and the catalogue is what is running."
+
+Related: `site_events.field` is constrained by SHAPE (`^[a-zA-Z][a-zA-Z0-9_]{0,40}$`) and
+not by `ABANDON_FIELDS`, and nothing ties `field` to `name = 'inquiry_abandoned'`. Both
+are enforced in TypeScript by `readSiteEvent` and the writer is the unauthenticated role.
+
+**`cases.fee_pct` is bounded (0061) but not compared to the posted schedule.** The
+seven-day embargo and the immutability-after-delivery guards defend a `max_fee_pct` that
+constrains no charge: `max_fee_pct` appears only in the migrations that define and freeze
+it. The cross-table rule — a fee may not exceed the schedule in force on the day it
+attaches — needs a trigger and the "in force" reading 0026 already defines for
+`rate_ranges`. It deserves its own migration.
+
+**No sweep requires `REVOKE EXECUTE ... FROM PUBLIC` on a definer**, and two definers have
+no caller check at all: `document_filed_by_provider(d, pr)` takes the provider as an
+argument and never compares it to `current_provider()`, and
+`household_has_live_chapter_7_case(h_id)` is the same shape. Both are boolean oracles
+over unguessable uuids, so the practical yield is confirming a pairing you already
+half-know — reported because the fix is one line each and they are the only unguarded
+definers in the schema. All 38 do carry `SET search_path = public`; 0061 added the sweep
+that keeps that true.
+
+**`current_role_name()` is the one claim never cross-checked against a row.** 0014
+hardened `current_household()`, `current_provider()` and `current_partner()` into
+`SECURITY DEFINER` lookups that join the membership table, with the stated reason that it
+is "the one bug class that turns a scoped leak into an unscoped one". The role claim was
+left out of that pass, and `is_operator()` is built on it — `FOR ALL USING
+(is_operator())` on all 43 tables. Nothing request-reachable spoofs it today because every
+call site builds claims from the session's own rows. Related and worth doing with it:
+`src/db/client.ts` puts `request.jwt.claims={"ccn_role":"operator"}` into the pool's libpq
+startup options. Supavisor drops it (measured 6 Dec 2026), so it is inert on this
+deployment and makes "operator" the connection default on any direct Postgres — local
+dev, `DIRECT_URL`, a self-hosted instance.
+
+**The drizzle mirror has drifted** and `tests/schemaParity.test.ts` compares table and
+column names only. `src/schema/portal.ts` declares `consents.kind IN ('photo',
+'testimonial', 'case_study')` — three values; 0052 permits nine. Harmless today because
+no `drizzle-kit` generates DDL from it, and it is a stale copy of a statutory vocabulary
+sitting where a reader will trust it.
+
+**`fee_schedule_deliveries.delivered_at` is a calendar date in a `timestamptz`**, written
+as `$3::date` and read back as `delivered_at::date`. Both sides are the session TimeZone,
+which is UTC today because nothing sets one — so it round-trips correctly by coincidence.
+The moment any connection sets `America/Los_Angeles` the two disagree and the § 1812.527
+"before the interview" date moves by a day. `src/testing/sqlClock.ts` exists for this bug
+class and its rules match only `now()`-derived spellings, so a cast on a column slips
+past. There are no columns typed `timestamp` rather than `timestamptz`; this is the one
+pointing the other way.
+
+Lower: `households.status` is dead, unconstrained and has drifted three ways;
+`disclosures.written_method` and `nurse_disclosure_method` are free text inside a
+compliance export; `cases.rate_band_low`/`rate_band_high` are never written, so
+`rateVsBand` is a permanently dead match signal; the migration runner wraps each file in
+one transaction, so `CREATE INDEX CONCURRENTLY` is structurally impossible (fine at this
+size, and worth knowing before the first large table).
+
+### Performance — found, one fixed
+
+0063 fixed the one that was an index. The rest, ranked by the auditor:
+
+The cost model first, because it changes every ranking: `consoleDb` wraps every logical
+query in `withRole`, which is a transaction — `pool.connect`, `BEGIN`, `SET LOCAL ROLE`,
+two `set_config`s, the statement, `COMMIT`. **Six round trips per query.** So an N+1 in
+the console costs 6N.
+
+- **`getToday` runs 8 serial transactions, ~48 round trips, in front of every console
+  screen** (the layout awaits it for the nav badge).
+- **`standingOn` re-screens every live case one at a time**, two full table scans per
+  case, twice per save.
+- **`integrity()` issues one transaction per audit entity on every `/audit` render.**
+- **One audit-write transaction per household, in a loop, on `/measure` and `/partners`.**
+- `screenCase` and `getProviderWithStanding` run independent statements serially on
+  separate connections (24 round trips for four statements).
+- `coverage_gaps` is read with no case narrowing, so its index is unusable and the RLS
+  predicate runs a function per row.
+- `recentWrites` scans the `at DESC` index through the reads to find the writes.
+- `/portal/provider/[id]` opens four transactions and fetches credentials twice for one
+  card. `publishBench` inserts shortlist items one at a time. `/pro` serialises two
+  independent transactions on a comment that is wrong about why.
+- **Nothing in either app is wrapped in `Suspense`**, so the registry's nav badge gates
+  every page's HTML.
+- `/care` is `force-dynamic` and ships a client chunk for a page with no per-request data.
+- `documents` reads claim an index access path that does not exist.
+
+Constraint on all of it: nothing per-user, per-session or from the four portals may be
+cached, and no guard query, permission check or audit write may be dropped to save a
+round trip.
+
+### Console and copy — found, not fixed
+
+- Several remedies name files the second operator does not have: "see DEFERRED.md",
+  "`LAUNCH.md` has the step", "somebody runs `db:deploy`". A second operator is not a
+  second deployer — no repository, no Vercel login, no terminal. The variable names are
+  the actionable half; the filenames only help somebody who already has the repo.
+- `/audit`'s empty state explains a demo seed that does not exist on that deployment, to
+  an operator asking who read a household's record before a complaint.
+- Opening a redacted document navigates the tab to raw JSON on a blank page, with the
+  back button as the only way out — and `Documents` could render redacted filenames as
+  plain text rather than links in the first place.
+- Server-action errors return the first Zod issue as free text beside the submit button,
+  so a twenty-field form refuses with one sentence and nothing is `aria-invalid`. The
+  live region (shipped) covers announcement; tying the message to its field does not.
+- `PROMISE` in `claimLiterals.mjs` matches `within (?:the |a |an )?(?:hour|day|…|\d+)`, so
+  "within three California business days" on `/terms` is scored practice and cleared by
+  the file pragma — the one thing a pragma is documented as never doing. Spelled-out
+  numerals belong in that pattern, and the § 1812.5095(f) deadline belongs in the
+  register bound to `disclosures`.
+- `/pricing` says "The schedule we post sets the most we may charge" and nothing is
+  posted; `/terms` and the homepage state the fee structure with no gap marker while
+  `/pricing` marks it correctly. `fee.household-fixed-pct` is registrable now —
+  `cases.fee_charged_to` already carries the CHECK.
+- `/how-it-works`'s FAQ interpolates `claimText(...)` into a prewritten answer, so a
+  withdrawn claim leaves "Yes.  Anyone whose required credential has lapsed…" — an
+  affirmative answer with nothing behind it, still in the page's `FAQPage` JSON-LD.
+- Ten call sites pass a raw `pg` error object to `console.error`. `DatabaseError.detail`
+  carries `Failing row contains (…)` — the whole row — and
+  `tests/noSecretsInLogs.test.ts` matches the literal SOURCE of the argument, so a
+  variable named `err` passes whatever it holds. No trigger is reachable today: every
+  violable CHECK on a PII table is closed in Zod first. The rule is that an error
+  crossing into a log is summarised, never serialised.
+- The console magic link travels in a query string, so it reaches the platform access log
+  — a different log with different retention from the function log the no-secrets test
+  governs. Well mitigated otherwise (15-minute TTL, single use, `Referrer-Policy:
+  no-referrer`). `/invite/[token]` in external has the same property in the path.
+
+### The ratchet
+
+`--claims-max` went 144 → 139 by registering three claims and rendering them where six
+paragraphs had been typed by hand. The audit measured, by applying pragmas to a scratch
+tree and re-running R21, that **65** is reachable — 79 further sentences — mostly on
+`/pricing` (14), `/how-it-works` (11) and `/` (9), and mostly dependent on registering
+`fee.household-fixed-pct` and surfacing `model.no-registration-fee` on `/pricing` and
+`/apply`. Of the 65 that would remain, the two largest clusters —
+`/pro/documents` (8) and `/enquire` (7) — want rewording rather than registration.
