@@ -56,11 +56,27 @@ if (!out) {
 loadEnvironment(false);
 useSupabaseRootCa();
 
+/*
+ * TAKEN BEFORE `chooseConnection`, AND THAT ORDER IS THE WHOLE POINT.
+ *
+ * `chooseConnection` deletes every candidate variable from the environment once it has
+ * picked one — the rule that stops a child process resolving a different database, which
+ * exists because `db:deploy:remote` once announced production and migrated this laptop.
+ * This script read `POSTGRES_URL_NON_POOLING` AFTER that call, so it exited with
+ * "POSTGRES_URL_NON_POOLING is not set" on a machine where it was set, and the obvious
+ * response — setting a variable that is already set — did not help.
+ *
+ * It needs this one specifically rather than whatever was chosen: `ALTER ROLE` is not a
+ * statement a transaction pooler will carry, so the session connection on 5432 is the
+ * requirement and not a preference.
+ */
+const owner = process.env.POSTGRES_URL_NON_POOLING;
+const pooled = process.env.POSTGRES_URL;
+
 const chosen = chooseConnection(false, 'the deployed database');
 if (!chosen.ok) { console.error(chosen.message); process.exit(1); }
 
 /** The role change needs the session connection: a transaction pooler is not it. */
-const owner = process.env.POSTGRES_URL_NON_POOLING;
 if (!owner) {
   console.error('POSTGRES_URL_NON_POOLING is not set. ALTER ROLE needs the session\n'
     + 'connection on port 5432, not the transaction pooler on 6543.');
@@ -103,8 +119,11 @@ if (!rolcanlogin || rolbypassrls) {
 
 /** Every candidate the application could be pointed at, pooled one first. */
 const candidates = [
-  ['POSTGRES_URL', process.env.POSTGRES_URL],
-  ['POSTGRES_URL_NON_POOLING', process.env.POSTGRES_URL_NON_POOLING],
+  // The captured values, for the same reason the capture exists: by this point
+  // `chooseConnection` has cleared the environment, and a diagnostic table that
+  // reports every variable as absent is worse than no table.
+  ['POSTGRES_URL', pooled],
+  ['POSTGRES_URL_NON_POOLING', owner],
 ].filter(([, v]) => v);
 
 const working = [];

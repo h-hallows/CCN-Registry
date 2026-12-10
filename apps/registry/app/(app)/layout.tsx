@@ -38,15 +38,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
    * same object rather than a second session lookup.
    */
   const { operator } = await requireOperator();
-  /*
-   * Three independent reads, and this layout renders on every screen — so running them
-   * one after another put three serial round trips in front of every page in the
-   * console, before the page's own queries had started.
-   *
-   * The queue sizes are only useful if they are visible from everywhere: a document
-   * that sits unreviewed is a provider who stays off a shortlist they belong on, and a
-   * household waiting on an answer is the one queue with a person at the other end.
-   */
   async function endSession() {
     'use server';
     await signOut();

@@ -121,16 +121,21 @@ export async function auditRead(
  * forty households was around two hundred and forty round trips, serialised, inside a
  * panel that is itself one of eight the page waits for.
  *
- * ONE DIFFERENCE, STATED RATHER THAN HIDDEN. Each row used to be its own transaction, so
- * a failure on the twentieth left nineteen committed. Batched, forty rows share one
- * transaction and a failure loses all forty. The read is unaffected either way —
- * `auditRead`'s rule is that a broken audit sink must not take the operator's tool down
- * mid-shift, and this keeps it — and the alternative is worse: a screen that records
- * nineteen of forty households has an audit trail that is wrong in a way nobody can
- * detect, where one that records none is a logged failure somebody can act on.
+ * ONE DIFFERENCE, STATED RATHER THAN HIDDEN — and stated accurately, which took a
+ * second pass. Each row used to be its own transaction, so a failure on the twentieth
+ * left nineteen committed. A CHUNK of rows now shares one, so a failure inside a chunk
+ * loses that chunk. It does NOT make the whole call atomic: at 25 to a statement, forty
+ * ids are two transactions, and a failure on the second leaves the first twenty-five
+ * committed. An earlier version of this comment claimed otherwise, which would have
+ * been a worse mistake than the partial write it was describing — somebody reasoning
+ * about the audit guarantee would have reasoned from it.
  *
- * Chunked at 25, so a very wide screen is two statements rather than one enormous array
- * sharing a single `statement_timeout`.
+ * The read is unaffected either way: `auditRead`'s rule is that a broken audit sink must
+ * not take the operator's tool down mid-shift, and this keeps it.
+ *
+ * Chunked at 25 so a very wide screen is two statements rather than one enormous array
+ * sharing a single `statement_timeout`. If all-or-nothing is ever genuinely wanted, the
+ * chunks have to share a transaction, and that is a different function.
  *
  * `at` collapses from forty near-identical timestamps to one, which is the more accurate
  * description of a single screen read.

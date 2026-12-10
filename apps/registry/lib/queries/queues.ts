@@ -26,6 +26,7 @@
  * WHERE clauses written out again would be a second place "pending" is decided — which
  * is the trade this file exists to avoid making.
  */
+import { cache } from 'react';
 import { consoleDb } from '@/lib/consoleDb';
 import { PENDING_SUBMISSIONS_COUNT } from '@/lib/queries/submissions';
 import { PENDING_REQUESTS_COUNT } from '@/lib/queries/bench';
@@ -39,7 +40,16 @@ export interface QueueCounts {
   unhandledApplications: number;
 }
 
-export async function queueCounts(): Promise<QueueCounts> {
+/*
+ * `cache()`d, because `countUnhandledInquiries` is — and that memoisation was the only
+ * reason one of the four was wrapped and the other three were not. The layout and
+ * `/today` both want the enquiry count, and before this existed the cached function
+ * deduped them into one statement. Composing the four here bypassed that wrapper, so
+ * /today counted enquiries twice: once in the combined statement and once through the
+ * cache. Caching this restores the dedupe for the layout's own re-renders, and
+ * `getUnhandledInquiries` on the page keeps its own.
+ */
+export const queueCounts = cache(async (): Promise<QueueCounts> => {
   const { query } = await consoleDb();
   const [row] = await query<Record<string, string>>(
     `SELECT
@@ -54,4 +64,4 @@ export async function queueCounts(): Promise<QueueCounts> {
     unhandledInquiries: Number(row?.inquiries ?? 0),
     unhandledApplications: Number(row?.applications ?? 0),
   };
-}
+});

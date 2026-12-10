@@ -136,6 +136,65 @@ describe('DDL does not go through a transaction pooler', () => {
   });
 });
 
+describe('the scripts that read a variable after choosing', () => {
+  /*
+   * THE OTHER SIDE OF THE DELETE LOOP, which bit the moment it shipped.
+   *
+   * Clearing every candidate is what stops a child process resolving a different
+   * database. It also means any script that reads one of those variables AFTER calling
+   * `chooseConnection` reads `undefined` — and `mint-console-password.mjs` did exactly
+   * that, exiting with "POSTGRES_URL_NON_POOLING is not set" on a machine where it was
+   * set. That is the script which gives `ccn_console` its login, so the documented step
+   * for standing up or rotating console access failed with a message that was false.
+   *
+   * A source assertion, because what is being checked is ORDER: the capture has to come
+   * before the call, and no amount of running the script on a laptop that happens to be
+   * configured one way proves that.
+   */
+  const SCRIPTS = ['mint-console-password.mjs', 'operator-link.mjs', 'operator-who.mjs',
+    'operator-sessions.mjs', 'operator-revoke.mjs', 'db-deploy.mjs'];
+
+  it('reads no cleared variable after the choice is made', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(import.meta.dirname, '..', '..', '..', 'scripts');
+
+    const offenders: string[] = [];
+    for (const name of SCRIPTS) {
+      const src = readFileSync(join(root, name), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      const call = src.indexOf('chooseConnection(');
+      if (call < 0) continue;
+      const after = src.slice(call);
+      for (const key of CANDIDATES) {
+        // DATABASE_URL is the one `chooseConnection` SETS, so reading it afterwards is
+        // correct and is how the spawned children find the chosen database.
+        if (key === 'DATABASE_URL') continue;
+        if (after.includes(`process.env.${key}`)) offenders.push(`${name} -> ${key}`);
+      }
+    }
+
+    expect(
+      offenders,
+      'a script reads a connection variable after chooseConnection has cleared it, so '
+      + 'it will see undefined on a correctly configured machine. Capture the value '
+      + 'before the call.',
+    ).toEqual([]);
+  });
+
+  it('is looking at scripts that exist and do call it', async () => {
+    // Non-vacuity: a wrong path would make the sweep above pass over nothing.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(import.meta.dirname, '..', '..', '..', 'scripts');
+    const calling = SCRIPTS.filter(
+      (n) => readFileSync(join(root, n), 'utf8').includes('chooseConnection('));
+    expect(calling.length, 'no script calls chooseConnection, so the sweep proves nothing')
+      .toBeGreaterThanOrEqual(5);
+  });
+});
+
 describe('locality still decides, and a mismatch is refused rather than guessed', () => {
   it('refuses when every string points the other way', () => {
     env({ DATABASE_URL: LAPTOP });

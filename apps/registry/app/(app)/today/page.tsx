@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { requireOperator } from '@/lib/operator';
 import { getToday } from '@/lib/queries/today';
-import { countUnhandledInquiries } from '@/lib/queries/intake';
+import { queueCounts } from '@/lib/queries/queues';
 import { ageWording, dueWording, URGENCY_LABEL } from '@/lib/domain/buckets';
 import {
   Banner, CARE_LABEL, Count, CredentialPill, Empty, RowLink, Section, shortDate,
@@ -20,7 +20,9 @@ export default async function TodayPage() {
    */
   const [today, unhandledInquiries] = await Promise.all([
     getToday(ctx),
-    countUnhandledInquiries(),
+    // From the composed read the layout already issued, so /today counts enquiries once
+    // rather than twice. `queueCounts` is cache()d, which is what makes that true.
+    queueCounts().then((c) => c.unhandledInquiries),
   ]);
 
   return (
