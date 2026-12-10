@@ -38,6 +38,16 @@ export default async function LoginPage({
   const mailIsDown = params.error === 'mail' && !mailConfigured();
 
   /*
+   * The console's own origin, for the command the banner prints. Resolved here rather
+   * than typed, because `operator:link` takes the deployment it is minting a link FOR —
+   * and a command in an error message that names the wrong host produces a link that
+   * signs somebody in somewhere else. Falls back to the placeholder only when the
+   * deployment genuinely cannot name itself, which is the `?error=origin` case below.
+   */
+  let origin = 'https://your-console.example.com';
+  try { origin = signInOrigin(process.env, 'console'); } catch { /* reported below */ }
+
+  /*
    * Same rule as the mail banner directly above: a claim about how this deployment is
    * configured is never a claim a visitor may make on its behalf. `?error=origin` only
    * renders if the origin really cannot be resolved, which is asked by resolving it.
@@ -136,15 +146,50 @@ export default async function LoginPage({
         </p>
 
         {mailIsDown ? (
-          <p
+          /*
+           * THE REMEDY, NOT A FILENAME. This said "whoever set up this deployment has
+           * one more step to finish, and LAUNCH.md lists it", which helps exactly one
+           * person: somebody who already has the repository checked out. Everybody else
+           * — the second operator, a nurse, a family — reads a dead end.
+           *
+           * It is also the state EVERY sign-in attempt lands in while no mail provider
+           * is configured, because `sendLink` redirects here before it looks anybody up.
+           * So this is the most-read paragraph in the console, and it was the least
+           * actionable.
+           *
+           * Two audiences, two next steps, and the page says which is which rather than
+           * leaving the reader to work out whether they are the deployer.
+           */
+          <div
             className="mt-4 rounded-md border px-3 py-2 text-xs leading-relaxed"
             style={{ borderColor: 'var(--color-expired)', color: 'var(--color-expired)' }}
           >
-            Signing in is unavailable: this console cannot send mail yet, so a link
-            cannot be issued. Whoever set up this deployment has one more step to
-            finish, and <code>LAUNCH.md</code> lists it. Sign-in links are deliberately
-            never written to the server log, so there is nowhere else one could appear.
-          </p>
+            <p>
+              Signing in is unavailable: this console cannot send mail, so no link can be
+              issued to anybody. Sign-in links are never written to the server log, so
+              there is nowhere else one could appear.
+            </p>
+            <p className="mt-2" style={{ color: 'var(--ink-soft)' }}>
+              <strong>If you are waiting on a link:</strong> nothing you do on this page
+              will produce one. Ask whoever set up this deployment to issue you one
+              directly.
+            </p>
+            <p className="mt-2" style={{ color: 'var(--ink-soft)' }}>
+              <strong>If you set this deployment up:</strong> two environment variables
+              fix it for everybody &mdash; <code>RESEND_API_KEY</code> and{' '}
+              <code>MAIL_FROM</code>, on this project and on the public one. Until then
+              you can issue a link from a terminal in the repository:
+            </p>
+            <p className="mt-1">
+              <code style={{ color: 'var(--ink)' }}>
+                npm run operator:link -- you@example.com {origin}
+              </code>
+            </p>
+            <p className="mt-2" style={{ color: 'var(--ink-soft)' }}>
+              It prints a link good for twelve hours and usable once. Only its hash is
+              stored, so that is the one time it is readable.
+            </p>
+          </div>
         ) : null}
 
         {originIsUnset ? (
