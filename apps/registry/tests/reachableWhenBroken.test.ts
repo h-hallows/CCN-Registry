@@ -217,3 +217,32 @@ describe('the Cover badge counts what /today counts', () => {
     expect(page()).toMatch(/\{eligibleStanding\} eligible/);
   });
 });
+
+/**
+ * The console is operable from a keyboard.
+ *
+ * It had no `:focus-visible` rule anywhere, so focus fell back to the user agent's own
+ * ring — which Tailwind's preflight strips from buttons, and which on the links and rows
+ * that make up most of this interface sat at whatever contrast the browser chose against
+ * a cream page. An operator working a queue from the keyboard could not see where they
+ * were. WCAG 2.4.7.
+ */
+describe('keyboard focus is visible', () => {
+  const css = () => read('app/globals.css');
+
+  it('defines a focus ring at all', () => {
+    expect(css(), 'the console had none; this is the regression that matters')
+      .toMatch(/:focus-visible\s*\{[^}]*outline:/);
+  });
+
+  it('uses the accent, which is toned for both themes', () => {
+    const rule = css().match(/^:focus-visible\s*\{[^}]*\}/m)?.[0] ?? '';
+    expect(rule).toContain('var(--color-accent)');
+    // Offset, or the ring sits on the element's own border and reads as a thick edge.
+    expect(rule).toMatch(/outline-offset:\s*2px/);
+  });
+
+  it('does not use :focus, which rings a mouse click too', () => {
+    expect(css()).not.toMatch(/^:focus\s*\{/m);
+  });
+});

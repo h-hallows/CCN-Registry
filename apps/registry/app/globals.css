@@ -180,7 +180,35 @@ td {
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover { background: color-mix(in oklab, var(--accent-soft) 60%, transparent); }
 
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 1rem; }
+/*
+ * A WIDER MEASURE. 1180px was set when this console had three screens of forms; it now
+ * has 28 tables, and `/audit`, `/people` and `/match` each spend their last two columns
+ * wrapping at a width the window has to spare. 1320px is still short of the longest
+ * table, so the horizontal scroller stays, but it stops being the normal case.
+ */
+.wrap { max-width: 1320px; margin: 0 auto; padding: 0 1rem; }
+
+/*
+ * FOCUS, WHICH WAS INVISIBLE EVERYWHERE.
+ *
+ * This console had no :focus-visible rule at all, so keyboard focus fell back to the
+ * browser's own ring — which Tailwind's preflight removes from buttons and which, on the
+ * links and table rows that make up most of this interface, sat at whatever contrast the
+ * user agent chose against a cream page. An operator working a queue from the keyboard
+ * could not see where they were.
+ *
+ * Two-tone, so it reads on both the card and the page, and on the dark theme where a
+ * single dark ring would disappear. `:focus-visible` rather than `:focus` so a mouse
+ * click does not leave a ring behind.
+ */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* A row or cell that takes focus should not have its ring clipped by the scroller. */
+.scroller :focus-visible { outline-offset: -2px; }
 
 /*
  * A WIDE TABLE SCROLLS AT EVERY WIDTH, which it did not.
