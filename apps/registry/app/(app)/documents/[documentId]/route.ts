@@ -29,9 +29,52 @@ export async function GET(
 
   const doc = await readDocument(documentId);
   if (!doc) {
-    return NextResponse.json(
-      { error: 'No such document, or it was redacted.' }, { status: 404 },
-    );
+    /*
+     * HTML, NOT JSON, BECAUSE THIS IS A NAVIGATION AND NOT AN API CALL.
+     *
+     * Document links in `components/Documents.tsx` are plain anchors in the page, so
+     * clicking one whose bytes were dropped by `redactDocument` took the operator's tab
+     * to `{"error":"No such document, or it was redacted."}` on a blank white page —
+     * no console chrome, no nav, no way back but the browser's own button. It is the one
+     * genuine dead end left in the application.
+     *
+     * It also read as a fault rather than as a correct refusal. An operator who has just
+     * clicked a document and been handed a JSON blob cannot tell whether the file is
+     * gone or the console is broken, and "or it was redacted" leaves both open.
+     *
+     * So: the same shape as `not-found.tsx` — say which of the two it is, say what
+     * survives a redaction, and offer a way back. Served as a 404 still, because that is
+     * what it is.
+     */
+    const body = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>That document is not here</title>
+<style>
+  body { margin:0; min-height:100vh; display:flex; align-items:center;
+         justify-content:center; background:#f7f7f5; color:#16181d;
+         font:15px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif; padding:1rem }
+  .card { background:#fff; border:1px solid #e3e3e0; border-radius:12px;
+          padding:1.5rem; max-width:30rem }
+  h1 { font-size:1rem; margin:0 0 .5rem }
+  p { margin:.5rem 0; font-size:.8125rem; color:#4a4f5a }
+  a { color:#16181d }
+</style></head>
+<body><div class="card">
+  <h1>That document is not here</h1>
+  <p>It was redacted, or the record was filed against a different subject.</p>
+  <p>A redacted document keeps its row: the filing, who filed it and its SHA-256 are
+     still on the record it belongs to. What is gone is the file itself.</p>
+  <p><a href="/today">Back to Today</a></p>
+</div></body></html>`;
+    return new NextResponse(body, {
+      status: 404,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    });
   }
 
   await recordDownload(ctx, documentId);

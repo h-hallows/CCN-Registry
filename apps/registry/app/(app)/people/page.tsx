@@ -49,10 +49,10 @@ export default async function People() {
           <div className="mt-4">
             <Banner tone="note" title="Nobody granted access here can be sent a link yet">
               {mailProblem} Until that is set, a new operator has no way to receive a
-              sign-in link, and granting access will look like it worked. Whoever
-              deploys this can mint one from a terminal instead —{' '}
-              <code>npm run operator:link</code> — which is how the first operator got
-              in.
+              sign-in link, and granting access here will look like it worked. Grant it
+              anyway — the account is what the audit trail names — then ask whoever set
+              this deployment up to issue them a link directly. That is how the first
+              operator got in, and it takes them about a minute.
             </Banner>
           </div>
         ) : null}

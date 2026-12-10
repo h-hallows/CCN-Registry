@@ -221,8 +221,10 @@ export default async function MatchCasePage({
               </table>
             </div>
             <p className="mt-3 text-[0.6875rem] leading-relaxed" style={{ color: 'var(--ink-faint)' }}>
-              There is no composite score. The weights that would produce one are not yet
-              earned — they need placement outcomes to fit to. See DEFERRED.md.
+              There is no composite score, and that is deliberate rather than missing.
+              Weights have to be fitted to real placement outcomes, and there are not
+              enough yet — a confident-looking ranking that disagrees with your judgement
+              on day one is the fastest way to stop trusting this screen.
             </p>
           </ActionForm>
         )}

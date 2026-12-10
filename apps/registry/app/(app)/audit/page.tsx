@@ -204,9 +204,15 @@ export default async function AuditPage({
 
             {household.rows.length === 0 ? (
               <Empty>
-                Nothing recorded. For a household in the demo seed that is expected — the
-                seed writes rows directly and never goes through the console, so nobody
-                has looked at them yet. Open the case and come back.
+                {/* This explained a demo seed to an operator who may be on a
+                    deployment that has none — offering a reassurance about test data to
+                    somebody asking who read a family's record before a complaint. The
+                    facts are the same; it no longer guesses which deployment you are
+                    on, and it says what the absence itself means. */}
+                Nothing has been recorded about this household yet. The log starts the
+                first time somebody opens the record through the console — rows written
+                straight to the database, seed data included, never appear here. If you
+                expected entries, that absence is itself the finding.
               </Empty>
             ) : (
               <div className="overflow-x-auto">

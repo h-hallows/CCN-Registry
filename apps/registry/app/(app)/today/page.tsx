@@ -292,8 +292,12 @@ export default async function TodayPage() {
       </Section>
 
       <p className="mt-6 text-[0.6875rem] leading-relaxed" style={{ color: 'var(--ink-faint)' }}>
-        Coverage gaps are not on this screen. The scheduling and coverage surface is held
-        until the nine-factor audit is complete — see DEFERRED.md in the repository.
+        {/* A remedy a second operator can act on. This named a file in the repository,
+            which helps somebody who has the repository and nobody else — and the people
+            reading this screen are operators, not deployers. */}
+        Coverage gaps are not on this screen. Scheduling and coverage are deliberately
+        held back until the nine-factor employment audit is finished, because a registry
+        that allocates shifts is directing work. Ask before planning around it.
       </p>
     </>
   );
