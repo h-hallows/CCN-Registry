@@ -169,3 +169,51 @@ describe('databaseLine branches on the schema, not only on the connection', () =
     expect(databaseLine(state({}))).toBe('Connected, schema current');
   });
 });
+
+/**
+ * One number, one meaning — the Cover badge on /match.
+ *
+ * `/today`'s thin-bench bucket counts ELIGIBLE alternates, and `lib/queries/alternates.ts`
+ * states the reason: "a credential lapses after the fact; that is the entire reason
+ * /today counts eligible alternates rather than recorded ones."
+ *
+ * The badge counted RECORDED ones and turned green at two. So a case with two alternates
+ * recorded, one of whom had since lapsed, showed a green "2 of 2 recorded" here while
+ * /today still listed the case as thin and the case page said "1 of 2 alternates
+ * currently eligible". Three statements of one fact, and the reassuring one appeared in
+ * exactly the case the bucket exists for — the only place in this console that told the
+ * operator they were finished while a household was still one illness from a service
+ * failure.
+ *
+ * Asserted on the source, because what is being checked is which quantity the colour is
+ * computed from, and a render test would need a fixture whose credential lapses between
+ * two reads.
+ */
+describe('the Cover badge counts what /today counts', () => {
+  const page = () => read('app/(app)/match/[caseId]/page.tsx')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+
+  it('derives an eligible count rather than reusing the recorded one', () => {
+    expect(page(), 'the eligible figure is gone, so the badge is back to counting rows')
+      .toMatch(/const eligibleStanding =/);
+  });
+
+  it('tones on eligible, not on recorded', () => {
+    /*
+     * The specific regression: `standing.length >= THIN_BENCH_TARGET ? ok : critical`.
+     * Green must never be decided by how many rows were recorded.
+     */
+    expect(page(), 'the badge colour is decided by the recorded count again')
+      .not.toMatch(/standing\.length\s*>=\s*THIN_BENCH_TARGET/);
+    expect(page()).toMatch(/eligibleStanding\s*>=\s*THIN_BENCH_TARGET/);
+  });
+
+  it('still shows both numbers, because the operator needs both', () => {
+    // "2 recorded · 1 eligible of 2" — the first says what was done, the second what it
+    // is worth. Dropping either sends them to another screen to find out.
+    expect(page()).toMatch(/\{standing\.length\} recorded/);
+    expect(page()).toMatch(/\{eligibleStanding\} eligible/);
+  });
+});

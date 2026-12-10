@@ -61,6 +61,24 @@ export default async function MatchCasePage({
    * names one person as both, because that case has no cover at all.
    */
   const recorded = new Set(standing.map((s) => s.providerId));
+  /*
+   * RECORDED AND ELIGIBLE ARE DIFFERENT NUMBERS, and the badge below used to show only
+   * the first one — in green.
+   *
+   * `/today`'s thin-bench bucket counts ELIGIBLE alternates, and `lib/queries/alternates.ts`
+   * says why in as many words: "a credential lapses after the fact; that is the entire
+   * reason /today counts eligible alternates rather than recorded ones." So a case with
+   * two alternates recorded, one of whom has since lapsed, showed a green "2 of 2
+   * recorded" on this screen while /today still listed it as thin and the case page said
+   * "1 of 2 alternates currently eligible".
+   *
+   * Three statements of one fact, and the reassuring one appeared in exactly the case
+   * the bucket exists for. This is the only place in the console that told the operator
+   * they were finished when a household was still one illness from a service failure.
+   */
+  const eligibleStanding = standing.filter(
+    (st) => shortlist.eligible.some((e) => e.providerId === st.providerId),
+  ).length;
   const coverCandidates = [
     ...shortlist.eligible
       .filter((e) => e.providerId !== kase.primaryProviderId)
@@ -453,12 +471,14 @@ export default async function MatchCasePage({
           <span
             className="nums text-xs"
             style={{
-              color: standing.length >= THIN_BENCH_TARGET
+              // Toned on the ELIGIBLE figure, because that is the one /today reads.
+              color: eligibleStanding >= THIN_BENCH_TARGET
                 ? 'var(--color-ok)'
                 : 'var(--color-critical)',
             }}
           >
-            {standing.length} of {THIN_BENCH_TARGET} recorded
+            {standing.length} recorded &middot; {eligibleStanding} eligible of{' '}
+            {THIN_BENCH_TARGET}
           </span>
         }
       >

@@ -5,8 +5,8 @@
  * saturated colour on a screen is a state that needs attention.
  */
 @theme {
-  --color-ink: #16181d;
-  --color-ink-soft: #4a4f5a;
+  --color-ink: #1c1a17;
+  --color-ink-soft: #4e4840;
   /*
    * 5.87:1 on the card and 5.48:1 on the page. It was #767c88 — 4.14:1 and 3.86:1, both
    * under the 4.5:1 required for text below 18.66px.
@@ -17,17 +17,31 @@
    * The explanations are this tool's main virtue and they were rendered in its least
    * legible colour, in a dense interface used for long stretches.
    */
-  --color-ink-faint: #5f6570;
-  --color-page: #f7f7f5;
-  --color-card: #ffffff;
-  --color-line: #e2e2dd;
-  --color-line-soft: #eeeeea;
+  --color-ink-faint: #5e584e;
+  --color-page: #f6f4ef;
+  --color-card: #fffdfa;
+  --color-line: #e5e0d7;
+  --color-line-soft: #f0ece4;
+  /*
+   * THE BOUNDARY OF A CONTROL IS NOT A HAIRLINE, AND THIS CONSOLE HAD ONLY HAIRLINES.
+   *
+   * `.btn` and `.input/.select/.textarea` drew their border with `--line`, and inside a
+   * card a field's background IS the card — so the border was the only thing saying a
+   * control was there, at 1.30:1 against it. WCAG 1.4.11 asks 3:1 of anything you need
+   * to see in order to find a control. It was the one outright failure in the console
+   * and it was on every form on all sixteen screens.
+   *
+   * Separate from `--line` on purpose rather than raising it: `--line` is also the card
+   * edge, the `th` rule and the row divider, and at 3:1 a forty-row table becomes a grid
+   * of bars. 3.54:1 on the card, 3.27:1 on the page.
+   */
+  --color-line-strong: #8e867b;
 
-  --color-expired: #a4253a;
-  --color-critical: #b5531b;
-  --color-soon: #8a6b12;
-  --color-upcoming: #4a6a8a;
-  --color-ok: #2f6a4a;
+  --color-expired: #9f2232;
+  --color-critical: #a84b14;
+  --color-soon: #7d6210;
+  --color-upcoming: #45637f;
+  --color-ok: #2c6446;
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -41,43 +55,61 @@
   --card: var(--color-card);
   --line: var(--color-line);
   --line-soft: var(--color-line-soft);
-  --accent: #2b4a6f;
-  --accent-soft: #eaeff5;
+  --line-strong: var(--color-line-strong);
+  --accent: #2c4f73;
+  --accent-soft: #eaf0f6;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --ink: #e8e8e4;
-    --ink-soft: #a7aab2;
-    --ink-faint: #969aa4;
-    --page: #15161a;
-    --card: #1c1e23;
-    --line: #2d3037;
-    --line-soft: #24262c;
-    --accent: #8fb3d9;
-    --accent-soft: #232b35;
+    --ink: #ece9e2;
+    --ink-soft: #b3aca2;
+    --ink-faint: #9e968b;
+    --page: #171614;
+    --card: #201e1b;
+    --line: #343129;
+    --line-soft: #272421;
+    --line-strong: #7b766b;
+    --accent: #9bb8d8;
+    --accent-soft: #24282e;
     color-scheme: dark;
 
-    --color-expired: #e8798c;
-    --color-critical: #e39a63;
-    --color-soon: #cdb45f;
-    --color-upcoming: #8fb3d9;
-    --color-ok: #78c49c;
+    --color-expired: #f08a99;
+    --color-critical: #e4a26e;
+    --color-soon: #cfb866;
+    --color-upcoming: #9bb8d8;
+    --color-ok: #7fc8a0;
   }
 }
 
+/*
+ * THE TWO DARK BLOCKS HAVE TO SAY THE SAME THING, and they did not.
+ *
+ * The media block overrode the five status colours and this one did not — so the day a
+ * theme toggle lands, an operator whose OS prefers light but who chose dark would have
+ * got `--color-expired: #a4253a` on a `#201e1b` card: 2.31:1, with `ok`, `upcoming`,
+ * `soon` and `critical` all failing beside it. Dead code today, because nothing writes
+ * `data-theme` — which is exactly how it would have shipped unnoticed.
+ */
 :root[data-theme='dark'] {
-  --ink: #e8e8e4;
-  --ink-soft: #a7aab2;
-  --ink-faint: #969aa4;
-  --page: #15161a;
-  --card: #1c1e23;
-  --line: #2d3037;
-  --line-soft: #24262c;
-  --accent: #8fb3d9;
-  --accent-soft: #232b35;
+    --ink: #ece9e2;
+  --ink-soft: #b3aca2;
+  --ink-faint: #9e968b;
+  --page: #171614;
+  --card: #201e1b;
+  --line: #343129;
+  --line-soft: #272421;
+  --line-strong: #7b766b;
+  --accent: #9bb8d8;
+  --accent-soft: #24282e;
   color-scheme: dark;
+
+  --color-expired: #f08a99;
+  --color-critical: #e4a26e;
+  --color-soon: #cfb866;
+  --color-upcoming: #9bb8d8;
+  --color-ok: #7fc8a0;
 }
 
 body {
@@ -103,7 +135,7 @@ a { color: inherit; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 0.4rem;
-  border: 1px solid var(--line); border-radius: 6px;
+  border: 1px solid var(--line-strong); border-radius: 6px;
   padding: 0.3rem 0.7rem; font-size: 0.8125rem; font-weight: 500;
   background: var(--card); color: var(--ink);
   cursor: pointer; white-space: nowrap;
@@ -119,7 +151,7 @@ a { color: inherit; }
 .input, .select, .textarea {
   width: 100%;
   background: var(--card); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 6px;
+  border: 1px solid var(--line-strong); border-radius: 6px;
   padding: 0.35rem 0.5rem; font-size: 0.8125rem;
   font-family: inherit;
 }
