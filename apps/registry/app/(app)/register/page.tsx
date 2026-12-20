@@ -267,8 +267,9 @@ export default async function RegisterPage({ searchParams }: {
 
   const logged = state.nursingReferrals - state.unlogged.length;
 
+  // The layout's <main> is already `.wrap py-5`; see /people for the same fix.
   return (
-    <div className="wrap py-6">
+    <div>
       <header className="mb-4">
         <h1 className="text-lg font-semibold">The assignment register</h1>
         <p className="mt-1 max-w-3xl text-xs leading-relaxed" style={{ color: 'var(--ink-soft)' }}>

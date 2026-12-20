@@ -21,10 +21,35 @@ const TREND_WORD: Record<Trend, string> = {
   too_short: 'Too short to say',
 };
 
+/*
+ * ONE MEANING PER COLOUR, AND THIS TABLE HAD BORROWED TWO OF THEM.
+ *
+ * Everywhere else in this console `--color-expired` means a thing has lapsed and
+ * somebody is now out of compliance — an expired licence, a TB clearance past its date,
+ * a credential that has stopped a provider being referable. `--color-ok` means the
+ * opposite: a requirement is met.
+ *
+ * Here they were painting a household's HOURS. A case whose hours are falling is in
+ * breach of nothing; a case whose hours are rising is compliant with nothing. The two
+ * strongest signals in the interface were being spent on a number that carries no
+ * obligation at all, which is how a colour stops meaning anything — somebody who has
+ * seen red for "hours down 30%" reads the red on an expired licence a little less
+ * urgently, and that is not recoverable by being careful later.
+ *
+ * There is a second reason for the green. It says more hours is good news. More hours
+ * means a parent is declining, and the registry's fee rises with the figure. This
+ * console does not get to call that good, and its own interest in the number is exactly
+ * the reason to keep it off the colour.
+ *
+ * So: colour marks what needs looking at, not what is desirable. Falling is the only
+ * row in this table anybody follows up — a household drifting away, or care ending
+ * without a record of why — and it takes the colour this console already uses for
+ * "look at this soon". Rising and steady need nothing, so they are ink.
+ */
 const TREND_COLOR: Record<Trend, string> = {
-  falling: 'var(--color-expired)',
+  falling: 'var(--color-soon)',
   steady: 'var(--ink-soft)',
-  rising: 'var(--color-ok)',
+  rising: 'var(--ink-soft)',
   too_short: 'var(--ink-faint)',
 };
 

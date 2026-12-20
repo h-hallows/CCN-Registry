@@ -35,18 +35,33 @@ export default async function People() {
   ]);
   const mailProblem = mailConfigured() ? null : mailMisconfiguration();
 
+  /*
+   * NO SECOND `.wrap`. `app/(app)/layout.tsx` already renders `<main className="wrap
+   * py-5">`, so the one that used to be here applied the 1320px measure and the 1rem
+   * padding twice — every row on this screen sat two rems narrower than the same row on
+   * the other twenty-seven, and the page carried vertical padding it did not ask for.
+   * The gap between sections is this div's job; the measure is the layout's.
+   */
   return (
-    <div className="wrap space-y-6 py-6">
+    <div className="space-y-6">
       <Section title="Who may sign in here">
-        <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-soft)' }}>
-          Everybody on this list can read every household, every case and every clinical
-          note on this platform. There is no lesser console account: the four audiences
-          are families, nurses and caregivers, referral partners, and operators — and
-          this is the fourth one.
-        </p>
+        {/*
+          * `Section` renders its children with no padding of their own — every table in
+          * this console pads its own cells, which is why. Prose and banners have to do
+          * the same or they sit flush against the card's edge, which is what this
+          * paragraph and the banner below were doing.
+          */}
+        <div className="px-4 pt-3 pb-1">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-soft)' }}>
+            Everybody on this list can read every household, every case and every
+            clinical note on this platform. There is no lesser console account: the four
+            audiences are families, nurses and caregivers, referral partners, and
+            operators — and this is the fourth one.
+          </p>
+        </div>
 
         {mailProblem ? (
-          <div className="mt-4">
+          <div className="px-4 pb-3">
             <Banner tone="note" title="Nobody granted access here can be sent a link yet">
               {mailProblem} Until that is set, a new operator has no way to receive a
               sign-in link, and granting access here will look like it worked. Grant it
@@ -60,9 +75,16 @@ export default async function People() {
         {operators.length === 0 ? (
           <Empty>Nobody has signed in yet.</Empty>
         ) : (
-          <ul className="mt-4 space-y-3">
+          <ul>
+            {/*
+              * NOT `.card` on these rows. `Section` is itself `.card`, so each one drew
+              * a second bordered, raised surface inside the first — the console's only
+              * place where one card sat in another, and it read as a rendering fault
+              * rather than a list. A hairline between rows is what the other
+              * twenty-seven screens use for exactly this.
+              */}
             {operators.map((person) => (
-              <li key={person.id} className="card p-4">
+              <li key={person.id} className="border-t hair px-4 py-3 first:border-t-0">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="text-sm font-medium">{person.email}</span>
                   {person.email === operator.email ? (
@@ -163,7 +185,7 @@ export default async function People() {
         )}
 
         {unused.length > 0 ? (
-          <div className="mt-4">
+          <div className="px-4 py-3">
             <Banner tone="note" title="Listed in the deployment, never used">
               {unused.join(', ')} — in <code>OPERATOR_EMAILS</code> with no account here.
               Each one may sign in whenever it likes, and this screen cannot stop it. An
@@ -174,13 +196,17 @@ export default async function People() {
       </Section>
 
       <Section title="Grant console access">
-        <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-soft)' }}>
-          Use an address that is not already a family&rsquo;s or a nurse&rsquo;s portal
-          account — one address cannot be both, and this will refuse rather than take
-          their portal away. Nothing is emailed from here: tell them to open the sign-in
-          page and ask for a link, which goes to their address rather than yours.
-        </p>
-        <div className="mt-3 max-w-md">
+        {/* Padded for the same reason as the section above: Section pads nothing. */}
+        <div className="px-4 py-3">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-soft)' }}>
+            Use an address that is not already a family&rsquo;s or a nurse&rsquo;s portal
+            account — one address cannot be both, and this will refuse rather than take
+            their portal away. Nothing is emailed from here: tell them to open the
+            sign-in page and ask for a link, which goes to their address rather than
+            yours.
+          </p>
+        </div>
+        <div className="px-4 pb-4 max-w-md">
           <ActionForm
             action={grantConsoleAccessAction}
             submitLabel="Grant access"
