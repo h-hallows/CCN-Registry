@@ -84,3 +84,49 @@ describe('nothing sits flush against a card edge its heading is inset from', () 
     expect([...new Set(offenders)]).toEqual([]);
   });
 });
+
+/**
+ * The nav row says what each group is for.
+ *
+ * Sixteen links sat in one row in no order anybody could state. `Requests` and
+ * `Submissions` — both queues, both carrying a count — were four apart with `Cases`,
+ * `Match` and `Roster` between them, so the two screens an operator opens in the same
+ * minute were at opposite ends. `Audit` and `People`, opened once a month, had the same
+ * prominence as `Today`.
+ *
+ * Nothing is hidden behind a menu: a dropdown costs a click on every use, and an
+ * operator who has learned where a link sits should not have to hunt. What the groups
+ * must keep is the claim they make — the first group is the work that is waiting, and
+ * waiting is what a count means.
+ */
+describe('the nav groups mean what they look like', () => {
+  const layout = () => readFileSync(join(ROOT, 'app/(app)/layout.tsx'), 'utf8');
+
+  const items = () => [...(layout().match(/const NAV = \[[\s\S]*?\n\];/)?.[0] ?? '')
+    .matchAll(/\{ href: '([^']+)', label: '([^']+)'(?:, noun: '[^']*')?(, group: true)?/g)]
+    .map((m) => ({ href: m[1], label: m[2], group: Boolean(m[3]), noun: m[0].includes('noun:') }));
+
+  it('still has every screen in it', () => {
+    expect(items().length).toBe(16);
+  });
+
+  it('draws exactly two rules, so there are three groups', () => {
+    expect(items().filter((i) => i.group).length).toBe(2);
+  });
+
+  it('puts every counted screen in the first group and nothing else there', () => {
+    /*
+     * A count says somebody is waiting. If a counted screen drifts into Records or
+     * Oversight, the rule the separator draws stops being true and the grouping becomes
+     * decoration.
+     */
+    const all = items();
+    const firstRule = all.findIndex((i) => i.group);
+    const queues = all.slice(0, firstRule);
+    expect(queues.map((i) => i.label))
+      .toEqual(['Today', 'Enquiries', 'Requests', 'Applications', 'Submissions']);
+    expect(queues.every((i) => i.noun), 'a queue with no count is not a queue').toBe(true);
+    expect(all.slice(firstRule).some((i) => i.noun),
+      'a counted screen escaped the queue group').toBe(false);
+  });
+});

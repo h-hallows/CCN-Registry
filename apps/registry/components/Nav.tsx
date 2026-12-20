@@ -16,6 +16,7 @@
  * WEIGHT AND AN UNDERLINE, not colour. The active item has to be distinguishable without
  * relying on hue, which is the same rule the status badges in `ui.tsx` already follow.
  */
+import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Count } from '@/components/ui';
@@ -25,6 +26,8 @@ export interface NavItem {
   label: string;
   /** What this screen's badge counts, said as the operator would say it. */
   noun?: string;
+  /** First of a group: draws a rule before it. See `NAV` for what the groups are. */
+  group?: boolean;
 }
 
 export function Nav({ items, counts }: {
@@ -44,8 +47,18 @@ export function Nav({ items, counts }: {
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         const n = counts[item.href];
         return (
+          <React.Fragment key={item.href}>
+            {/*
+              * A rule rather than a heading. Three words above a sixteen-link row would
+              * take a line of their own on every screen to say something an operator
+              * learns once; the break alone is enough to stop Requests and Compliance
+              * reading as neighbours.
+              */}
+            {item.group ? (
+              <span aria-hidden className="mx-1 h-4 w-px self-center"
+                style={{ background: 'var(--color-line-strong)' }} />
+            ) : null}
           <Link
-            key={item.href}
             href={item.href}
             aria-current={active ? 'page' : undefined}
             className={active
@@ -55,6 +68,7 @@ export function Nav({ items, counts }: {
             {item.label}
             {n !== undefined && item.noun ? <Count n={n} noun={item.noun} /> : null}
           </Link>
+          </React.Fragment>
         );
       })}
     </nav>

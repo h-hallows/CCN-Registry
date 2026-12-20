@@ -10,20 +10,39 @@ import { schemaState } from '@/lib/schemaState';
 import { Banner } from '@/components/ui';
 import { databaseLine } from '@/lib/deploymentLines';
 
+/*
+ * SIXTEEN LINKS IN ONE ROW, IN NO ORDER ANYBODY COULD STATE.
+ *
+ * `Requests` and `Submissions` -- both queues, both carrying a count -- sat four apart
+ * with `Cases`, `Match` and `Roster` between them, so the two screens an operator opens
+ * in the same minute were at opposite ends of the row. `Audit` and `People`, which get
+ * opened once a month, had the same weight and the same prominence as `Today`.
+ *
+ * Nothing is hidden behind a menu: an operator who has learned where a link sits should
+ * not have to hunt for it, and a dropdown costs a click on every single use. What
+ * changes is that the row now reads in three groups, separated by a rule.
+ *
+ * The order is the order of a day. QUEUES are what is waiting on somebody now and are
+ * the only items that carry counts. RECORDS are what you look something up in. OVERSIGHT
+ * is what you check rather than work -- opened deliberately, not in passing.
+ */
 const NAV = [
+  // Waiting on somebody. Every item here carries a count.
   { href: '/today', label: 'Today', noun: 'needing action' },
   { href: '/intake', label: 'Enquiries', noun: 'unanswered' },
-  { href: '/roster', label: 'Roster' },
-  { href: '/applications', label: 'Applications', noun: 'undecided' },
-  { href: '/cases', label: 'Cases' },
-  { href: '/match', label: 'Match' },
   { href: '/requests', label: 'Requests', noun: 'households waiting for a call' },
+  { href: '/applications', label: 'Applications', noun: 'undecided' },
   { href: '/submissions', label: 'Submissions', noun: 'waiting on review' },
+  // Looked something up in.
+  { href: '/cases', label: 'Cases', group: true },
+  { href: '/match', label: 'Match' },
+  { href: '/roster', label: 'Roster' },
   { href: '/partners', label: 'Partners' },
-  { href: '/compliance', label: 'Compliance' },
+  { href: '/rates', label: 'Rates' },
+  // Checked rather than worked.
+  { href: '/compliance', label: 'Compliance', group: true },
   { href: '/measure', label: 'Measure' },
   { href: '/register', label: 'Register' },
-  { href: '/rates', label: 'Rates' },
   { href: '/advertising', label: 'Advertising' },
   { href: '/audit', label: 'Audit' },
   { href: '/people', label: 'People' },
